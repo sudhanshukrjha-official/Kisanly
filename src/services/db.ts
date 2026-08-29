@@ -54,6 +54,21 @@ const empty: World = {
   equipmentRequests: [],
 }
 
+/**
+ * Keys written by earlier builds of the app. Left behind they do nothing useful
+ * and confuse anyone inspecting storage while debugging, so they go on load.
+ */
+const RETIRED_KEYS = ['farmapp.session.v1', 'farmapp.session.role']
+
+function clearRetiredKeys() {
+  if (typeof window === 'undefined') return
+  try {
+    for (const key of RETIRED_KEYS) window.localStorage.removeItem(key)
+  } catch {
+    // Storage blocked; nothing to clean up.
+  }
+}
+
 function load(): World {
   if (typeof window === 'undefined') return structuredClone(empty)
   try {
@@ -68,6 +83,7 @@ function load(): World {
   }
 }
 
+clearRetiredKeys()
 let state: World = load()
 const listeners = new Set<() => void>()
 
