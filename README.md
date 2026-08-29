@@ -1,10 +1,10 @@
 # FarmApp
 
-A decision platform for Indian smallholder farmers, built for Smart India Hackathon.
+A marketplace for Indian smallholder farmers, built for Smart India Hackathon.
 
-FarmApp ranks every mandi a farmer can reach by **Net Realization** — the published price, minus what the trip costs, minus what spoils on the way — and pools loads with neighbouring farmers so a small lot travels at a large lot's rate. Machinery sharing works the same way: real matching over a real pool, with demand pooling when several farmers need the same machine in the same week.
+FarmApp ranks every mandi a farmer can reach by **Net Realization** — the published price, minus what the trip costs, minus what spoils on the way. Then it does the thing a small farmer actually needs: when somebody nearby has already booked a truck with room on it, FarmApp shows them that truck and lets them ask to be added.
 
-The domain vocabulary is in [`CONTEXT.md`](./CONTEXT.md). The decisions that shaped the build, and the things deliberately left out, are in [`docs/adr/`](./docs/adr).
+The vocabulary is in [`CONTEXT.md`](./CONTEXT.md). The decisions behind the build are in [`docs/adr/`](./docs/adr) — [ADR 0005](./docs/adr/0005-the-app-starts-empty-and-pooling-is-asked-for.md) is the one that explains why the app opens empty.
 
 ## Running it
 
@@ -21,50 +21,71 @@ Then open the URL it prints — normally <http://localhost:5173>.
 ### The other commands
 
 ```bash
-npm run build         # production build
-npm run preview       # serve the production build locally
-npm run check         # typecheck, then render every screen and fail on a crash
-npm run smoke         # run the recommendation chain in the terminal and print the ranking
+npm run check         # typecheck, render every screen, then walk the whole marketplace flow
+npm run flow          # just the end-to-end flow: register → publish → quote → accept → join → deliver
 npm run scenarios     # every comparable crop: does the highest price also win on net?
+npm run build         # production build
+npm run preview       # serve the production build
 npm run fetch:prices  # refresh the Agmarknet snapshot from data.gov.in
 npm run fetch:tiles   # refresh the offline map tiles (only needed once)
 ```
 
-`npm run check` is the one to run before showing the app to anyone: it renders all twelve screens and fails on a crash or an empty page.
+`npm run check` is the one to run before showing anyone the app.
 
-## The demo path
+## The app starts empty
 
-1. **Landing** — today's real onion spread across Nashik district, straight from the snapshot.
-2. **Sign in** — pick Farmer. No password; there is no server to authenticate against.
-3. **Dashboard** — the recommendation, with the arithmetic that produced it.
-4. **Smart Transport** — the flagship screen. Change the **crop**, the **quantity** or the **dispatch hour** and watch the pooling partners, the route, the spoilage and the recommended mandi all move. Nothing here is staged.
-5. **Confirm booking → Live Tracking** — advance the shipment to delivery and the profit report appears.
-6. **Equipment Sharing** — matching with all six weighted factors shown, a demand alert clustered from open requests, and a group booking on the machine's detail page.
-7. **Switch role** (bottom-left) to see the transporter's jobs board and the owner's utilisation, then the admin map.
+No farmers, no lots, no trucks, no machines. That is deliberate — see ADR 0005. Everything in the app is put there by somebody using it. The only things pre-loaded are true whether or not anyone signs up: mandi locations, crop perishability constants, vehicle hire rates, and the real Agmarknet price snapshot.
 
-### The moment to show a judge
+## The demo, in order
 
-On the Smart Transport screen, switch the crop from **Onion** to **Tomato**.
+You need three accounts. They all live in the same browser and share one world, so you can switch between them from the bottom-left of the sidebar — or open two tabs side by side, which stay in step automatically.
 
-Bhusaval pays the highest tomato price today at ₹12.00/kg. Chh. Sambhajinagar pays ₹11.00/kg — and nets about **₹709 more** on a 650 kg lot, because Bhusaval is far enough away that the transport and roughly 10% spoilage eat the difference. That is the entire product argument, on government data, computed live.
+**1. Register a farmer.** Ramesh, Niphad. Add a lot: 600 kg onion.
 
-Being straight about it: on eight of the nine comparable crops today, the highest price *also* wins on net. `npm run scenarios` prints the whole table. The tool earns its keep on the ninth — the perishable crop with a distant price leader — which is exactly where a farmer stands to lose the most.
+**2. Compare mandis.** Six mandis trading onion today, each evaluated end to end — its own route, its own spoilage — ranked on what he keeps. Transport is marked as an estimate, because nobody has quoted yet.
+
+**3. Ask for transport.** Pick Pimpalgaon Baswant, publish the lot.
+
+**4. Switch to a transporter.** Register Raj with a mini truck. He sees Ramesh's lot on the Open Lots board with a hire-rate reference of about ₹800. He quotes ₹900.
+
+**5. Back to Ramesh.** The quote is on the lot. He accepts. A trip now exists — and 1.4 t of it is empty.
+
+**6. Register a second farmer.** Sunita, Kasbe Sukene, 300 kg of onion. Open **Trucks Near Me**.
+
+This is the screen the product is for. Raj's truck is there: where it is going, that it passes 12 km from her, that 1.4 t is free, what her share would be, and what the farmers already on board would save if she joined. She asks to be added.
+
+**7. Both sides agree.** Raj sees the request on the trip; so does Ramesh. Neither can add her alone — the transporter owns the capacity, the lead farmer owns the trip.
+
+**8. Watch the money move.** The moment the second approval lands:
+
+| | Before | After |
+|---|---|---|
+| Ramesh (600 kg) | ₹902 | **₹601** |
+| Sunita (300 kg) | ₹686 alone | **₹672** |
+
+Ramesh's bill fell by a third for doing nothing except saying yes. Sunita pays a ₹301 weight-share of the agreed price plus ₹371 for the detour to collect her — her detour, her bill, never spread onto Ramesh.
+
+**9. Deliver.** Raj advances the trip. Both lots are marked delivered and both farmers see what sharing saved them.
+
+### The other moment worth showing
+
+On **Compare Mandis**, switch the crop to **Tomato**. Bhusaval pays the highest tomato price today at ₹12.00/kg. Chh. Sambhajinagar pays ₹11.00/kg and nets about **₹1,760 more** on a 650 kg lot, because Bhusaval is far enough that transport and ~7% spoilage eat the difference.
+
+Being straight about it: on 16 of 18 scenarios today the highest price *also* wins on net. `npm run scenarios` prints the table. The tool earns its keep on the other two — the perishable crop with a distant price leader.
 
 ## What is real and what is not
 
 **Real**
-- Mandi prices — Government of India Agmarknet feed via data.gov.in, committed as a dated snapshot (see [ADR 0003](./docs/adr/0003-mandi-prices-ship-as-a-dated-snapshot.md)). Published in ₹/quintal and converted once, at ingestion.
-- Mandi and village coordinates, and the basemap (OpenStreetMap tiles committed to the repo, so the map works with the network unplugged).
-- Every calculation: load aggregation, route optimisation, the spoilage model, mandi ranking, and both match scores.
-- The perishability constants are anchored to published post-harvest loss studies, and the app marks which figures are published (tomato 11.6%, wheat 4.17% — NABCONS 2022) and which are placed inside the 5–15% band the Ministry reported to Parliament in August 2024.
+- Mandi prices — Government of India Agmarknet feed via data.gov.in, committed as a dated snapshot ([ADR 0003](./docs/adr/0003-mandi-prices-ship-as-a-dated-snapshot.md)). Published in ₹/quintal, converted once at ingestion.
+- Mandi and village coordinates, and the basemap: OpenStreetMap tiles committed to the repo (z7–z12, 4.3 MB), so the map works with the network unplugged.
+- Every calculation: route optimisation, the spoilage model, mandi ranking, detour costing, cost splitting, equipment matching.
+- Perishability constants anchored to published post-harvest loss studies, with the app marking which figures are published (tomato 11.6%, wheat 4.17% — NABCONS 2022) and which sit inside the 5–15% band the Ministry reported to Parliament in August 2024.
 
-**Generated demo data, labelled as such in the interface**
-- The 240 farmers, their fields, and the ~190 open transport requests that pooling searches.
-- Vehicles, transporters, equipment listings, owners, ratings and trust scores.
+**Not real, and the interface says so**
+- Trip progress is advanced by the transporter pressing a button. There is no GPS feed and the app never implies one.
 
-**Simulated, and the interface says so**
-- Live tracking. There is no GPS feed; a button advances the shipment so the flow can be shown end to end.
-- The two return-load examples on the transporter board.
+**Not pre-loaded at all**
+- Farmers, lots, transporters, vehicles, machines. You create them.
 
 ## How it is built
 
@@ -73,12 +94,16 @@ React 18, TypeScript, Vite, Tailwind v4, MapLibre, Recharts. No backend and no d
 ```
 src/
   types/domain.ts     the vocabulary from CONTEXT.md, in code
-  data/               crops, geography, the price snapshot, the seeded world
-  engine/             geo, aggregation, spoilage, recommend, equipment
-  services/           the async seam a real API would slot into
+  data/               crops, geography, vehicle classes, the price snapshot
+  engine/             geo, spoilage, recommend, trip, equipment
+  services/           accounts, farm, transport, equipment — the async seam
   pages/              one file per screen
   components/         ui primitives, the lazy-loaded map
 scripts/              snapshot fetch, tile fetch, and the three checks
 ```
 
-The interesting file is [`src/engine/recommend.ts`](./src/engine/recommend.ts). Transport cost depends on the pool and the route; the route depends on the destination mandi; spoilage depends on the route. The loop has no entry point, so rather than approximate, every candidate mandi is evaluated end to end and the finished results are ranked — about 11 ms for six candidates. That is [ADR 0001](./docs/adr/0001-evaluate-each-candidate-mandi-end-to-end.md), and it is why every number in the comparison table was computed for the row it sits in.
+Two files carry the ideas:
+
+[`src/engine/recommend.ts`](./src/engine/recommend.ts) — transport cost depends on the route, the route depends on the destination mandi, spoilage depends on the route. The loop has no entry point, so every candidate is evaluated end to end rather than approximated ([ADR 0001](./docs/adr/0001-evaluate-each-candidate-mandi-end-to-end.md)).
+
+[`src/engine/trip.ts`](./src/engine/trip.ts) — how a bill is split when a truck is shared, and why the detour is billed separately. Getting this wrong is easy and expensive: an early build spread the detour across everyone, which made the lead farmer's bill go *up* when somebody joined. `npm run flow` catches exactly that.

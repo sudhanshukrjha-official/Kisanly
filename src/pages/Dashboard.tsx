@@ -1,76 +1,152 @@
-import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, MapPin, Sparkles } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ArrowRight, MapPin, Sparkles, Truck } from 'lucide-react'
 import { PageHeader } from '@/layouts/AppShell'
-import { Badge, Button, Card, CardHeader, Provenance, RiskBadge, Skeleton, Stat } from '@/components/ui'
+import { Badge, Button, Card, CardHeader, Empty, Provenance, Skeleton, Stat } from '@/components/ui'
 import { useLiveAsync } from '@/hooks/useAsync'
+import { useAccount } from '@/hooks/useAccount'
 import { farmService } from '@/services/farm'
-import { intelligenceService } from '@/services/intelligence'
-import { YOU, YOUR_FIELD } from '@/data/seed'
+import { transportService } from '@/services/transport'
+import { accountService } from '@/services/accounts'
+import { equipmentService } from '@/services/equipment'
 import { cropById } from '@/data/crops'
-import { PRICE_SOURCE } from '@/data/prices'
+import { MANDI_BY_ID } from '@/data/geography'
+import { remainingKg } from '@/engine/trip'
 import { day, km, rupees, weight } from '@/lib/utils'
-import { useSession } from '@/store/session'
 
 export function Dashboard() {
-  const navigate = useNavigate()
-  const setActiveLot = useSession((s) => s.setActiveLot)
+  const { account, loading } = useAccount()
 
-  const { data: lots } = useLiveAsync(() => farmService.myLots(), [])
-  const nextLot = lots?.find((l) => l.status !== 'sold') ?? null
-  const { data: plan, loading: planning } = useLiveAsync(
-    () => (nextLot ? intelligenceService.planFor(nextLot) : Promise.resolve(null)),
-    [nextLot?.id, nextLot?.weightKg],
+  // A frame while the account loads: a bare skeleton with no heading reads as a
+  // broken screen rather than a loading one.
+  if (loading || !account) {
+    return (
+      <>
+        <PageHeader title="Dashboard" />
+        <div className="space-y-3 px-5 sm:px-8">
+          <Skeleton className="h-4 w-56" />
+          <Skeleton className="h-3 w-full max-w-md" />
+        </div>
+      </>
+    )
+  }
+
+  if (account.role === 'farmer') return <FarmerHome accountId={account.id} name={account.name} place={account.place} />
+  if (account.role === 'transporter') return <TransporterHome accountId={account.id} name={account.name} />
+  if (account.role === 'owner') return <OwnerHome accountId={account.id} name={account.name} />
+  return <AdminHome />
+}
+
+// ------------------------------------------------------------------ farmer
+
+function FarmerHome({
+  accountId,
+  name,
+  place,
+}: {
+  accountId: string
+  name: string
+  place: { name: string; district: string; lat: number; lng: number }
+}) {
+  const { data: lots } = useLiveAsync(() => farmService.lotsOf(accountId), [accountId])
+  const { data: trips } = useLiveAsync(() => transportService.tripsOfFarmer(accountId), [accountId])
+  const { data: awaiting } = useLiveAsync(
+    () => transportService.joinRequestsAwaiting(accountId),
+    [accountId],
   )
 
-  const crop = nextLot ? cropById(nextLot.cropId) : null
-  const health = YOUR_FIELD.health
+  const active = lots?.find((l) => l.status !== 'delivered') ?? null
+  const { data: candidates } = useLiveAsync(
+    () => (active ? transportService.rankMandisFor(active) : Promise.resolve([])),
+    [active?.id, active?.weightKg, active?.cropId],
+  )
+  const best = candidates?.[0] ?? null
+
+  const { data: nearby } = useLiveAsync(
+    () =>
+      active && (active.status === 'planned' || active.status === 'seeking-transport')
+        ? transportService.tripsNear(active.pickup, active.weightKg, accountId)
+        : Promise.resolve([]),
+    [active?.id, active?.weightKg],
+  )
+
+  if (!lots?.length) {
+    return (
+      <>
+        <PageHeader title={`Welcome, ${name.split(' ')[0]}`} />
+        <div className="px-5 sm:px-8">
+          <Card>
+            <Empty
+              title="Nothing here yet — and that is correct"
+              detail="FarmApp starts empty. Add the lot you are about to harvest and it will rank every mandi you can reach, publish it to transporters, and show you any truck already heading that way with room to spare."
+              action={
+                <Link to="/app/lots">
+                  <Button>Add your first lot</Button>
+                </Link>
+              }
+            />
+          </Card>
+        </div>
+      </>
+    )
+  }
 
   return (
     <>
       <PageHeader
-        title={`Good morning, ${YOU.name.split(' ')[0]}`}
-        subtitle={`${YOUR_FIELD.name} · ${YOUR_FIELD.areaAcres} acres`}
+        title={`Good day, ${name.split(' ')[0]}`}
+        subtitle={`${lots.length} lot${lots.length > 1 ? 's' : ''} on your books`}
         action={
           <Badge tone="neutral">
             <MapPin size={12} />
-            {YOU.place.name}, {YOU.place.district}
+            {place.name}, {place.district}
           </Badge>
         }
       />
 
-      <div className="space-y-5 px-5 sm:px-8">
+      <div className="space-y-5 px-5 pb-8 sm:px-8">
+        {awaiting?.length ? (
+          <Card className="border-earth/30 bg-earth-soft/50">
+            <div className="flex flex-wrap items-center gap-4 px-5 py-4">
+              <div className="min-w-0 flex-1 text-[14px]">
+                <strong className="font-semibold">
+                  {awaiting.length} farmer{awaiting.length > 1 ? 's' : ''}
+                </strong>{' '}
+                {awaiting.length > 1 ? 'want' : 'wants'} to put a lot on a truck you booked.
+              </div>
+              <Link to="/app/trips">
+                <Button size="sm">Review</Button>
+              </Link>
+            </div>
+          </Card>
+        ) : null}
+
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Stat
-            label="Crop health"
-            value={`${health.score}%`}
-            tone={health.score > 80 ? 'good' : 'warn'}
-            hint={`${crop?.label ?? 'Crop'} · pest risk ${health.pestRisk}`}
+            label="Next lot"
+            value={active ? weight(active.weightKg) : '—'}
+            hint={active ? `${cropById(active.cropId).label} · ${day(active.harvestOn)}` : undefined}
           />
           <Stat
-            label="Next harvest"
-            value={nextLot ? weight(nextLot.weightKg) : '—'}
-            hint={nextLot ? `${crop?.label} · ${day(nextLot.harvestOn)}` : 'No lot planned'}
+            label="Best mandi"
+            value={best ? best.mandi.label : '—'}
+            hint={best ? `${rupees(best.price.pricePerKg, { decimals: true })}/kg` : undefined}
           />
           <Stat
-            label="Recommended mandi"
-            value={planning ? <Skeleton className="h-6 w-24" /> : (plan?.recommendation.mandi.label ?? '—')}
-            hint={
-              plan
-                ? `${rupees(plan.recommendation.price.pricePerKg, { decimals: true })}/kg · ${km(plan.recommendation.route.distanceKm)}`
-                : undefined
-            }
-          />
-          <Stat
-            label="Net realization"
-            value={planning ? <Skeleton className="h-6 w-28" /> : plan ? rupees(plan.netRealization) : '—'}
+            label="You would keep"
+            value={best ? rupees(best.netRealization) : '—'}
             tone="good"
-            hint={plan ? `After transport and ${(plan.recommendation.spoilage.spoilage * 100).toFixed(1)}% loss` : undefined}
+            hint={best?.transportIsEstimate ? 'transport estimated' : 'transport agreed'}
+          />
+          <Stat
+            label="Trucks going your way"
+            value={String(nearby?.length ?? 0)}
+            hint={nearby?.length ? 'with room for this lot' : 'none with room right now'}
           />
         </div>
 
-        <Card className="overflow-hidden">
-          <div className="flex flex-wrap items-start justify-between gap-4 px-5 pt-5">
-            <div className="flex items-start gap-3">
+        {best && active ? (
+          <Card>
+            <div className="flex items-start gap-3 px-5 pt-5">
               <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-forest">
                 <Sparkles size={16} className="text-white" />
               </span>
@@ -79,164 +155,185 @@ export function Dashboard() {
                 <Provenance className="mt-0.5">AI-assisted recommendation, fully explained</Provenance>
               </div>
             </div>
-            {plan ? (
-              <Badge tone="forest">Rank 1 of {plan.alternatives.length + 1} mandis evaluated</Badge>
-            ) : null}
-          </div>
-
-          {planning ? (
-            <div className="space-y-3 px-5 py-5">
-              <Skeleton className="h-4 w-3/4" />
-              <Skeleton className="h-4 w-2/3" />
-            </div>
-          ) : plan && nextLot ? (
-            <>
-              <p className="px-5 pt-4 text-[15px] leading-relaxed text-ink">
-                Your {weight(nextLot.weightKg)} of {plan.crop.label.toLowerCase()} is ready{' '}
-                {day(nextLot.harvestOn).toLowerCase()}. Of the {plan.alternatives.length + 1} mandis
-                trading {plan.crop.label.toLowerCase()} today,{' '}
-                <strong className="font-semibold">{plan.recommendation.mandi.label}</strong> leaves you
-                the most after the trip and the spoilage —{' '}
-                <strong className="font-semibold">{rupees(plan.netRealization)}</strong>
-                {plan.recommendation.aggregation.partners.length > 0 ? (
-                  <>
-                    , with {plan.recommendation.aggregation.partners.length} neighbour
-                    {plan.recommendation.aggregation.partners.length > 1 ? 's' : ''} sharing the
-                    vehicle and saving you {rupees(plan.savingVsSolo)}
-                  </>
-                ) : null}
-                .
-              </p>
-
-              <div className="mt-4 grid gap-px border-t border-line bg-line sm:grid-cols-4">
-                <MiniFact label="Gross" value={rupees(plan.grossRevenue)} />
-                <MiniFact label="Transport" value={`− ${rupees(plan.recommendation.transportCost)}`} />
-                <MiniFact
-                  label="Expected loss"
-                  value={`− ${rupees(plan.recommendation.lossValue)}`}
-                  hint={`${(plan.recommendation.spoilage.spoilage * 100).toFixed(1)}% of the lot`}
-                />
-                <MiniFact label="You keep" value={rupees(plan.netRealization)} strong />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 px-5 py-4">
-                <Button
-                  onClick={() => {
-                    setActiveLot(nextLot.id)
-                    navigate('/app/plan')
-                  }}
-                >
-                  See the full plan
+            <p className="px-5 pt-3 pb-4 text-[15px] leading-relaxed">
+              Your {weight(active.weightKg)} of {cropById(active.cropId).label.toLowerCase()} nets
+              most at <strong className="font-semibold">{best.mandi.label}</strong> —{' '}
+              {rupees(best.netRealization)} after {km(best.route.distanceKm)} of transport and{' '}
+              {(best.spoilage.spoilage * 100).toFixed(1)}% expected loss.
+            </p>
+            <div className="flex flex-wrap gap-3 px-5 pb-5">
+              <Link to={`/app/mandis?lot=${active.id}`}>
+                <Button>
+                  See the comparison
                   <ArrowRight size={16} />
                 </Button>
-                <Link to="/app/transport">
-                  <Button variant="secondary">Change the assumptions</Button>
+              </Link>
+              {nearby?.length ? (
+                <Link to="/app/nearby">
+                  <Button variant="secondary">
+                    <Truck size={15} />
+                    {nearby.length} truck{nearby.length > 1 ? 's' : ''} with room
+                  </Button>
                 </Link>
-              </div>
-            </>
-          ) : (
-            <p className="px-5 py-6 text-[14px] text-ink-soft">
-              No mandi in the snapshot is trading this crop today, so there is nothing to compare.
-            </p>
-          )}
-        </Card>
-
-        <div className="grid gap-5 lg:grid-cols-3">
-          <Card className="lg:col-span-2">
-            <CardHeader
-              title="Today's mandi prices"
-              subtitle={`${plan?.crop.label ?? 'Your crop'} across the district`}
-              action={<Badge tone="neutral">Agmarknet {PRICE_SOURCE.arrivalDate}</Badge>}
-            />
-            <div className="overflow-x-auto px-5 pb-5">
-              <table className="w-full min-w-[520px] text-[13.5px]">
-                <thead>
-                  <tr className="border-b border-line text-left text-[11.5px] tracking-wide text-ink-faint uppercase">
-                    <th className="pb-2 font-medium">Mandi</th>
-                    <th className="pb-2 text-right font-medium">₹/kg</th>
-                    <th className="pb-2 text-right font-medium">Distance</th>
-                    <th className="pb-2 text-right font-medium">Net to you</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {plan
-                    ? [plan.recommendation, ...plan.alternatives].map((c) => (
-                        <tr key={c.mandi.id} className={c.recommended ? 'bg-leaf-soft/60' : undefined}>
-                          <td className="py-2.5 font-medium">
-                            {c.mandi.label}
-                            {c.recommended ? (
-                              <Badge tone="good" className="ml-2">
-                                Recommended
-                              </Badge>
-                            ) : null}
-                          </td>
-                          <td className="tnum py-2.5 text-right">
-                            {c.price.pricePerKg.toFixed(2)}
-                          </td>
-                          <td className="tnum py-2.5 text-right text-ink-soft">
-                            {km(c.route.distanceKm)}
-                          </td>
-                          <td className="tnum py-2.5 text-right font-semibold">
-                            {rupees(c.netRealization)}
-                          </td>
-                        </tr>
-                      ))
-                    : null}
-                </tbody>
-              </table>
+              ) : (
+                <Link to="/app/lots">
+                  <Button variant="secondary">Ask for transport</Button>
+                </Link>
+              )}
             </div>
           </Card>
+        ) : null}
 
+        {trips?.length ? (
           <Card>
-            <CardHeader title="Field health" subtitle={YOUR_FIELD.name} />
-            <div className="space-y-2.5 px-5 pb-5">
-              {[
-                ['Disease', health.diseaseRisk],
-                ['Pest', health.pestRisk],
-                ['Water stress', health.waterStress],
-                ['Nutrient', health.nutrientRisk],
-              ].map(([label, level]) => (
-                <div key={label} className="flex items-center justify-between">
-                  <span className="text-[13.5px] text-ink-soft">{label}</span>
-                  <RiskBadge level={level as 'low' | 'medium' | 'high'} />
-                </div>
+            <CardHeader title="Your trips" />
+            <ul className="divide-y divide-line">
+              {trips.map((t) => (
+                <li key={t.id} className="flex flex-wrap items-center gap-4 px-5 py-3.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] font-medium">
+                      {MANDI_BY_ID.get(t.mandiId)?.label} · {t.members.length} lot
+                      {t.members.length > 1 ? 's' : ''}
+                    </div>
+                    <div className="text-[12.5px] text-ink-soft">
+                      {weight(remainingKg(t))} still free · {km(t.route.distanceKm)}
+                    </div>
+                  </div>
+                  <Link to={`/app/trips/${t.id}`}>
+                    <Button size="sm" variant="secondary">
+                      Open
+                    </Button>
+                  </Link>
+                </li>
               ))}
-              <Provenance className="pt-2">
-                Prototype assessment from sowing date, crop stage and the seasonal weather profile.
-                Not a diagnosis, and not a substitute for walking the field.
-              </Provenance>
-            </div>
+            </ul>
           </Card>
-        </div>
+        ) : null}
       </div>
     </>
   )
 }
 
-function MiniFact({
-  label,
-  value,
-  hint,
-  strong,
-}: {
-  label: string
-  value: string
-  hint?: string
-  strong?: boolean
-}) {
+// ------------------------------------------------------------- transporter
+
+function TransporterHome({ accountId, name }: { accountId: string; name: string }) {
+  const { data: open } = useLiveAsync(() => transportService.openRequests(), [])
+  const { data: trips } = useLiveAsync(
+    () => transportService.tripsOfTransporter(accountId),
+    [accountId],
+  )
+  const { data: awaiting } = useLiveAsync(
+    () => transportService.joinRequestsAwaiting(accountId),
+    [accountId],
+  )
+  const { data: vehicles } = useLiveAsync(() => accountService.vehiclesOf(accountId), [accountId])
+
+  const earned = (trips ?? []).reduce((s, t) => s + t.agreedPrice, 0)
+
   return (
-    <div className="bg-surface px-5 py-3.5">
-      <div className="text-[11.5px] tracking-wide text-ink-faint uppercase">{label}</div>
-      <div
-        className={
-          strong
-            ? 'tnum mt-1 text-[19px] leading-none font-semibold text-good'
-            : 'tnum mt-1 text-[19px] leading-none font-semibold text-ink'
-        }
-      >
-        {value}
+    <>
+      <PageHeader
+        title={`Good day, ${name.split(' ')[0]}`}
+        subtitle={vehicles?.[0] ? `${vehicles[0].label} ${vehicles[0].registration}` : undefined}
+      />
+      <div className="space-y-5 px-5 pb-8 sm:px-8">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <Stat label="Open lots to quote on" value={String(open?.length ?? 0)} />
+          <Stat label="Your trips" value={String(trips?.length ?? 0)} />
+          <Stat label="Awaiting your decision" value={String(awaiting?.length ?? 0)} tone={awaiting?.length ? 'warn' : 'default'} />
+          <Stat label="Booked value" value={rupees(earned)} tone="good" />
+        </div>
+
+        {awaiting?.length ? (
+          <Card className="border-earth/30 bg-earth-soft/50">
+            <div className="flex flex-wrap items-center gap-4 px-5 py-4">
+              <div className="min-w-0 flex-1 text-[14px]">
+                <strong className="font-semibold">{awaiting.length}</strong> farmer
+                {awaiting.length > 1 ? 's want' : ' wants'} to add a lot to a trip you are running.
+              </div>
+              <Link to="/app/trips">
+                <Button size="sm">Review</Button>
+              </Link>
+            </div>
+          </Card>
+        ) : null}
+
+        <Card>
+          <Empty
+            title={open?.length ? `${open.length} lot${open.length > 1 ? 's' : ''} waiting for a price` : 'No open lots right now'}
+            detail={
+              open?.length
+                ? 'Quote what you would charge. If the farmer accepts, the trip is yours — and other farmers along the route can ask to fill the spare capacity.'
+                : 'When a farmer publishes a lot it appears here.'
+            }
+            action={
+              <Link to="/app/jobs">
+                <Button>See open lots</Button>
+              </Link>
+            }
+          />
+        </Card>
       </div>
-      {hint ? <div className="mt-1 text-[11.5px] text-ink-faint">{hint}</div> : null}
-    </div>
+    </>
+  )
+}
+
+// ------------------------------------------------------------------- owner
+
+function OwnerHome({ accountId, name }: { accountId: string; name: string }) {
+  const { data: listings } = useLiveAsync(() => equipmentService.listingsOf(accountId), [accountId])
+  const { data: alerts } = useLiveAsync(() => equipmentService.demandAlerts(), [])
+
+  const relevant = (alerts ?? []).filter((a) =>
+    (listings ?? []).some((l) => l.category === a.category),
+  )
+
+  return (
+    <>
+      <PageHeader title={`Good day, ${name.split(' ')[0]}`} />
+      <div className="space-y-5 px-5 pb-8 sm:px-8">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Stat label="Machines listed" value={String(listings?.length ?? 0)} />
+          <Stat label="Demand clusters nearby" value={String(relevant.length)} tone={relevant.length ? 'good' : 'default'} />
+          <Stat label="Open requests in the district" value={String(alerts?.reduce((s, a) => s + a.requests.length, 0) ?? 0)} />
+        </div>
+        <Card>
+          <Empty
+            title={listings?.length ? 'Your machines are listed' : 'List your first machine'}
+            detail={
+              listings?.length
+                ? 'Farmers searching nearby will see them ranked on distance, availability, price and your record.'
+                : 'Add a tractor, rotavator or harvester and farmers within range will find it.'
+            }
+            action={
+              <Link to="/app/machines">
+                <Button>{listings?.length ? 'Manage machines' : 'Add a machine'}</Button>
+              </Link>
+            }
+          />
+        </Card>
+      </div>
+    </>
+  )
+}
+
+function AdminHome() {
+  return (
+    <>
+      <PageHeader title="Platform" />
+      <div className="px-5 sm:px-8">
+        <Card>
+          <Empty
+            title="Platform view"
+            detail="Activity across every account registered on this device."
+            action={
+              <Link to="/app/admin">
+                <Button>Open the platform view</Button>
+              </Link>
+            }
+          />
+        </Card>
+      </div>
+    </>
   )
 }

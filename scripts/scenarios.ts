@@ -3,43 +3,40 @@
  * where the highest published price is NOT the best mandi once the trip and the
  * spoilage are paid for? If this ever prints "price always wins", the pitch
  * needs rewriting, not the code.
+ *
+ * The app itself starts empty, so this builds a lot in memory rather than
+ * reading one out of the store.
  */
-import { PARTY_BY_ID, TRANSPORT_POOL, VEHICLES, YOUR_LOT } from '@/data/seed'
 import { CROPS } from '@/data/crops'
-import { tradableCommodities } from '@/data/prices'
+import { VILLAGES } from '@/data/geography'
+import { PRICE_SOURCE, tradableCommodities } from '@/data/prices'
 import { rankMandis } from '@/engine/recommend'
-import type { TransportRequest } from '@/types/domain'
+
+const pickup = VILLAGES.find((v) => v.name === 'Niphad') ?? VILLAGES[0]
+const WEIGHT_KG = 650
+
+console.log('price source:', PRICE_SOURCE.label)
+console.log('arrival date:', PRICE_SOURCE.arrivalDate, '| records joined:', PRICE_SOURCE.recordCount)
+console.log(`lot: ${WEIGHT_KG} kg from ${pickup.name}\n`)
 
 const comparable = new Set(tradableCommodities())
+let divergences = 0
+let comparisons = 0
 
 for (const crop of CROPS.filter((c) => comparable.has(c.commodity))) {
   for (const hour of [6, 14]) {
-    const lot = { ...YOUR_LOT, cropId: crop.id }
-    const request: TransportRequest = {
-      id: 'scenario',
-      lotId: lot.id,
-      farmerId: lot.farmerId,
-      cropId: crop.id,
-      weightKg: lot.weightKg,
-      pickup: lot.pickup,
-      windowStart: new Date(`2026-08-30T${String(hour).padStart(2, '0')}:00:00+05:30`).toISOString(),
-      windowEnd: new Date(`2026-08-30T${String(hour + 4).padStart(2, '0')}:00:00+05:30`).toISOString(),
-      status: 'open',
-    }
     const ranked = rankMandis({
-      lot,
+      lot: { weightKg: WEIGHT_KG, pickup },
       crop,
-      request,
-      pool: TRANSPORT_POOL,
-      vehicles: VEHICLES,
-      partiesById: PARTY_BY_ID,
       dispatchHour: hour,
     })
     if (ranked.length < 2) continue
+    comparisons++
 
     const best = ranked[0]
     const dearest = [...ranked].sort((a, b) => b.price.pricePerKg - a.price.pricePerKg)[0]
     const diverges = best.mandi.id !== dearest.mandi.id
+    if (diverges) divergences++
 
     console.log(
       [
@@ -51,8 +48,14 @@ for (const crop of CROPS.filter((c) => comparable.has(c.commodity))) {
           ? `PRICE LEADER ${dearest.mandi.label} ₹${dearest.price.pricePerKg.toFixed(2)} loses by ₹${Math.round(best.netRealization - dearest.netRealization)}`
           : 'price leader also wins',
         `spoil ${(best.spoilage.spoilage * 100).toFixed(1)}%`,
-        `pool ${best.aggregation.partners.length}`,
       ].join('  '),
     )
   }
 }
+
+console.log()
+console.log(
+  divergences
+    ? `${divergences} of ${comparisons} scenarios: the highest price is not the best mandi.`
+    : 'In every scenario today the highest price also wins on net.',
+)

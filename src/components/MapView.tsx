@@ -17,9 +17,13 @@ const MARKER_STYLE: Record<MapMarker['kind'], { color: string; ring: string; siz
 
 /**
  * A real basemap on real coordinates, served from tiles committed to the repo
- * (scripts/fetch-tiles.mjs). Zoom is capped to the range those tiles cover: a
- * district view is what this product needs, and a map that silently turns grey
- * on stage is worse than no map.
+ * (scripts/fetch-tiles.mjs).
+ *
+ * The source must start at a zoom low enough to cover the whole district in one
+ * view. Fitting the Nashik bounding box in a typical card lands at about zoom
+ * 8.5, and MapLibre draws nothing at all below a raster source's minzoom - so a
+ * source starting at 9 renders a blank grey panel with no error. Tiles go down
+ * to 7 for that reason; above 12 the tiles are overzoomed rather than fetched.
  */
 export default function MapView({
   markers = [],
@@ -44,8 +48,8 @@ export default function MapView({
     map.current = new maplibregl.Map({
       container: container.current,
       interactive,
-      minZoom: 8.4,
-      maxZoom: 11.4,
+      minZoom: 7.2,
+      maxZoom: 13,
       attributionControl: { compact: true },
       style: {
         version: 8,
@@ -54,8 +58,8 @@ export default function MapView({
             type: 'raster',
             tiles: ['/tiles/{z}/{x}/{y}.png'],
             tileSize: 256,
-            minzoom: 9,
-            maxzoom: 11,
+            minzoom: 7,
+            maxzoom: 12,
             attribution: '© OpenStreetMap contributors',
           },
         },
@@ -71,6 +75,12 @@ export default function MapView({
     if (interactive) {
       map.current.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
     }
+
+    // A missing tile is silent otherwise, and a blank grey panel looks like a
+    // styling problem rather than the data problem it is.
+    map.current.on('error', (e) => {
+      console.warn('[FarmApp map]', e.error?.message ?? e)
+    })
 
     return () => {
       map.current?.remove()

@@ -2,9 +2,9 @@
  * Downloads OpenStreetMap raster tiles for the Nashik bounding box into
  * public/tiles, so the map renders with the network unplugged.
  *
- * Zoom 9-11 only - roughly a hundred tiles, a couple of megabytes. The map is
- * locked to that range (see MapView), because a district view is all this
- * product needs and bulk-downloading deeper zooms would abuse a free service.
+ * Zoom 7-12. The district view fits at about zoom 8.5, so a source that starts
+ * at 9 draws nothing at all - that was the original bug. Roughly 500 tiles and
+ * a few megabytes; deeper zooms are left to overzoom rather than bulk-downloaded
  */
 import { mkdirSync, existsSync, writeFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
@@ -14,7 +14,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = resolve(root, 'public/tiles')
 
 const BOUNDS = { west: 73.3, south: 19.5, east: 75.1, north: 20.8 }
-const ZOOMS = [9, 10, 11]
+const ZOOMS = [7, 8, 9, 10, 11, 12]
 
 const lngToX = (lng, z) => Math.floor(((lng + 180) / 360) * 2 ** z)
 const latToY = (lat, z) => {

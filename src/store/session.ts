@@ -1,32 +1,26 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { Role } from '@/types/domain'
 
 interface SessionState {
-  role: Role | null
-  signedIn: boolean
-  /** The lot the farmer is currently planning, carried between screens. */
-  activeLotId: string | null
-  signIn: (role: Role) => void
+  /** Which account on this device is currently signed in. */
+  accountId: string | null
+  signIn: (accountId: string) => void
   signOut: () => void
-  setActiveLot: (id: string | null) => void
 }
 
 /**
- * There is no server to authenticate against (docs/adr/0002), so "signing in"
- * only chooses which of the four dashboards you are looking at. The login
- * screen says as much rather than pretending otherwise.
+ * There is no server to authenticate against (docs/adr/0002, docs/adr/0005), so
+ * signing in means choosing which registered account you are acting as. Every
+ * account on the device shares one world, which is what lets a farmer's lot
+ * reach a transporter and a booked truck reach the farmer down the road.
  */
 export const useSession = create<SessionState>()(
   persist(
     (set) => ({
-      role: null,
-      signedIn: false,
-      activeLotId: null,
-      signIn: (role) => set({ role, signedIn: true }),
-      signOut: () => set({ role: null, signedIn: false, activeLotId: null }),
-      setActiveLot: (id) => set({ activeLotId: id }),
+      accountId: null,
+      signIn: (accountId) => set({ accountId }),
+      signOut: () => set({ accountId: null }),
     }),
-    { name: 'farmapp.session.role' },
+    { name: 'farmapp.session.v2' },
   ),
 )

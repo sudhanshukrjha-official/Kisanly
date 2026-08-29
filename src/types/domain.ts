@@ -22,29 +22,28 @@ export interface Place extends GeoPoint {
 
 export type Role = 'farmer' | 'owner' | 'transporter' | 'admin'
 
-export interface Party {
+/**
+ * Somebody who registered on this device. There is no server and no password
+ * (docs/adr/0002, docs/adr/0005) - an account is a name, a phone number, a role
+ * and a village, and signing in means choosing one.
+ */
+export interface Account {
   id: Id
   name: string
   role: Role
   phone: string
   place: Place
+  createdAt: string
+  /** Earned, not given: it starts unverified and rises with completed trips. */
   verified: boolean
-  trustScore: number // 0-100
-  trust: TrustBreakdown
-}
-
-export interface TrustBreakdown {
-  completedBookings: number
-  averageRating: number // 0-5
-  cancellationRate: number // 0-1
-  verified: boolean
-  complaints: number
-  onTimeRate: number // 0-1
+  completedTrips: number
+  ratingTotal: number
+  ratingCount: number
 }
 
 // ---------------------------------------------------------------- crops
 
-/** A commodity type. Not an instance of a planting - that is a Field. */
+/** A commodity type. Not an instance of a planting. */
 export interface Crop {
   id: Id
   /** Must match the Agmarknet `commodity` string so prices join cleanly. */
@@ -59,59 +58,39 @@ export interface Crop {
  * src/data/crops.ts for the per-crop citation.
  */
 export interface Perishability {
-  /** Fraction of weight lost per hour in transit at the reference temperature. */
   lossPerHourAtReferenceTemp: number
-  /** Degrees C at which the above rate holds. */
   referenceTempC: number
-  /** Multiplier applied per degree C above the reference. */
   tempSensitivityPerDegreeC: number
-  /** Baseline handling loss at loading and unloading, regardless of distance. */
   handlingLoss: number
-  /** Published all-India post-harvest loss for this commodity, for citation. */
   publishedAnnualLossPct: number
   source: string
 }
 
 // ---------------------------------------------------------------- the spine
 
-export interface Field {
-  id: Id
-  farmerId: Id
-  name: string
-  cropId: Id
-  areaAcres: number
-  sownOn: string
-  place: Place
-  health: FieldHealth
-}
-
-export interface FieldHealth {
-  score: number // 0-100
-  diseaseRisk: RiskLevel
-  pestRisk: RiskLevel
-  waterStress: RiskLevel
-  nutrientRisk: RiskLevel
-  note: string
-}
-
-export type RiskLevel = 'low' | 'medium' | 'high'
-
 /**
- * The spine. A specific quantity of one crop, from one field, expected to be
+ * The spine. A specific quantity of one crop, from one farmer, expected to be
  * harvested on a given date at a given pickup location.
  */
 export interface HarvestLot {
   id: Id
   farmerId: Id
-  fieldId: Id
   cropId: Id
   weightKg: Kilograms
   harvestOn: string
   pickup: Place
   status: LotStatus
+  createdAt: string
 }
 
-export type LotStatus = 'planned' | 'planning-transport' | 'booked' | 'in-transit' | 'sold'
+export type LotStatus =
+  | 'planned'
+  | 'seeking-transport'
+  | 'booked'
+  | 'in-transit'
+  | 'delivered'
+
+export type RiskLevel = 'low' | 'medium' | 'high'
 
 // ---------------------------------------------------------------- markets
 
@@ -136,9 +115,12 @@ export interface ModalPrice {
 }
 
 /**
- * A mandi evaluated end to end for one lot: its own aggregation, its own route,
- * its own spoilage. See docs/adr/0001 - nothing here is an approximation shared
- * across candidates.
+ * A mandi evaluated end to end for one lot: its own route and its own spoilage.
+ * See docs/adr/0001 - nothing here is shared across candidates.
+ *
+ * Before a transporter has quoted, the transport figure is an estimate from a
+ * published hire rate and says so. Once a quote is accepted, the real number
+ * replaces it.
  */
 export interface CandidateMandi {
   mandi: Mandi
@@ -146,13 +128,10 @@ export interface CandidateMandi {
   grossRevenue: Rupees
   route: RouteResult
   transportCost: Rupees
-  /** What this farmer would pay alone, for the pooling comparison. */
-  transportCostSolo: Rupees
-  aggregation: AggregationResult
+  transportIsEstimate: boolean
   spoilage: SpoilageResult
   lossValue: Rupees
   netRealization: Rupees
-  vehicle: Vehicle
   rank: number
   recommended: boolean
 }
@@ -161,6 +140,18 @@ export interface CandidateMandi {
 
 export type VehicleKind = 'tempo' | 'mini-truck' | 'truck' | 'reefer'
 
+/** A vehicle class, with the published hire rates estimates are built from. */
+export interface VehicleClass {
+  kind: VehicleKind
+  label: string
+  capacityKg: Kilograms
+  ratePerKm: Rupees
+  fixedCharge: Rupees
+  fuelKmPerLitre: number
+  refrigerated: boolean
+}
+
+/** A vehicle a transporter registered. */
 export interface Vehicle {
   id: Id
   transporterId: Id
@@ -169,14 +160,10 @@ export interface Vehicle {
   registration: string
   capacityKg: Kilograms
   refrigerated: boolean
-  ratePerKm: Rupees
-  fixedCharge: Rupees
-  fuelKmPerLitre: number
-  place: Place
-  rating: number
+  createdAt: string
 }
 
-/** One farmer's need to move one lot within a time window. */
+/** One farmer's need to move one lot, published for transporters to quote on. */
 export interface TransportRequest {
   id: Id
   lotId: Id
@@ -184,27 +171,23 @@ export interface TransportRequest {
   cropId: Id
   weightKg: Kilograms
   pickup: Place
+  destinationMandiId: Id
   windowStart: string
   windowEnd: string
-  status: 'open' | 'pooled' | 'booked' | 'delivered'
+  status: 'open' | 'booked' | 'cancelled'
+  createdAt: string
 }
 
-/** Several Transport Requests pooled into one vehicle trip. */
-export interface AggregationResult {
-  partners: PooledRequest[]
-  totalWeightKg: Kilograms
-  /** This farmer's share of the pooled cost, by weight. */
-  yourSharePct: number
-  collectionPoint: Place | null
-  soloCost: Rupees
-  pooledCost: Rupees
-  saving: Rupees
-}
-
-export interface PooledRequest {
-  request: TransportRequest
-  farmerName: string
-  distanceFromYouKm: Kilometres
+/** A transporter's offer against a request. The farmer decides. */
+export interface Quote {
+  id: Id
+  requestId: Id
+  transporterId: Id
+  vehicleId: Id
+  price: Rupees
+  note: string
+  status: 'pending' | 'accepted' | 'declined'
+  createdAt: string
 }
 
 export interface RouteLeg {
@@ -223,17 +206,38 @@ export interface RouteResult {
 }
 
 export interface SpoilageResult {
-  /** Fraction of weight expected unsellable on arrival, 0-1. */
   spoilage: number
   riskLevel: RiskLevel
-  score: number // 0-100, higher is worse
+  score: number
   transitHours: number
   temperatureC: number
   factors: { label: string; contribution: number; detail: string }[]
   advice: string[]
 }
 
-export type TripStatus = 'assigned' | 'pickup' | 'in-transit' | 'delivered'
+/** One farmer's lot riding on a trip, with their share of the bill. */
+export interface TripMember {
+  lotId: Id
+  farmerId: Id
+  farmerName: string
+  cropId: Id
+  weightKg: Kilograms
+  pickup: Place
+  /**
+   * What this farmer pays: their weight-share of the agreed price, plus the
+   * detour they personally caused. Their share of the agreed price falls every
+   * time somebody else joins.
+   */
+  cost: Rupees
+  /** What this farmer would have paid hiring a vehicle of their own. */
+  costAlone: Rupees
+  /** Extra kilometres the truck runs solely to collect this member. */
+  detourKm: Kilometres
+  isLead: boolean
+  joinedAt: string
+}
+
+export type TripStatus = 'booked' | 'pickup' | 'in-transit' | 'delivered'
 
 export interface TripEvent {
   at: string
@@ -241,31 +245,72 @@ export interface TripEvent {
   done: boolean
 }
 
+/**
+ * A booked vehicle going from a set of pickups to one mandi. Spare capacity is
+ * published: any farmer near the route can ask to put a lot on it.
+ */
 export interface Trip {
   id: Id
   vehicleId: Id
   transporterId: Id
-  lotId: Id
-  route: RouteResult
-  requestIds: Id[]
   mandiId: Id
+  capacityKg: Kilograms
+  /** The price agreed with the lead farmer, before anyone else joined. */
+  agreedPrice: Rupees
+  /**
+   * The route distance that price was agreed for. Kept because the route grows
+   * as lots join, and the per-kilometre rate has to stay the one both sides
+   * shook hands on.
+   */
+  baseDistanceKm: Kilometres
+  route: RouteResult
+  members: TripMember[]
   status: TripStatus
-  progress: number // 0-1 along the route
   events: TripEvent[]
+  createdAt: string
 }
 
-/** Cargo matched to a vehicle's otherwise-empty return leg. */
-export interface ReturnLoad {
+/**
+ * A farmer asking to put a lot on somebody else's booked trip. Both the
+ * transporter, who owns the capacity, and the lead farmer, whose trip it is,
+ * have to agree.
+ */
+export interface JoinRequest {
   id: Id
-  vehicleRegistration: string
-  fromPlace: Place
-  toPlace: Place
-  outboundCargo: string
-  cargo: string
+  tripId: Id
+  lotId: Id
+  farmerId: Id
+  farmerName: string
   weightKg: Kilograms
-  farmerSaving: Rupees
-  transporterEarning: Rupees
-  emptyKmAvoided: Kilometres
+  pickup: Place
+  /** Extra kilometres the truck must travel to collect this lot. */
+  detourKm: Kilometres
+  message: string
+  transporterApproved: boolean | null
+  leadFarmerApproved: boolean | null
+  status: 'pending' | 'accepted' | 'declined'
+  createdAt: string
+}
+
+/** A trip with spare capacity whose route passes near a given place. */
+export interface NearbyTrip {
+  trip: Trip
+  vehicle: Vehicle
+  transporter: Account
+  mandi: Mandi
+  leadFarmer: string
+  remainingKg: Kilograms
+  detourKm: Kilometres
+  /** How close the existing route already comes to you. */
+  nearestApproachKm: Kilometres
+  /** What your share would be if you joined with this weight. */
+  estimatedShare: Rupees
+  /** What the same lot would cost on a vehicle of its own. */
+  soloCost: Rupees
+  /** The detour portion of that share, shown separately so it is not a surprise. */
+  detourCharge: Rupees
+  /** What the existing members would save if you joined. */
+  savingForOthers: Rupees
 }
 
 // ---------------------------------------------------------------- equipment
@@ -280,11 +325,6 @@ export type EquipmentCategory =
   | 'cultivator'
   | 'plough'
 
-export interface CalendarDay {
-  date: string
-  state: 'available' | 'booked' | 'maintenance'
-}
-
 export interface EquipmentListing {
   id: Id
   ownerId: Id
@@ -298,19 +338,13 @@ export interface EquipmentListing {
   operatorRatePerHour: Rupees
   transportAvailable: boolean
   transportCharge: Rupees
-  rating: number
-  totalBookings: number
-  lastServicedOn: string
-  nextServiceDueOn: string
-  reportedIssues: number
-  calendar: CalendarDay[]
+  createdAt: string
 }
 
 export interface EquipmentBooking {
   id: Id
   listingId: Id
   farmerId: Id
-  lotId: Id | null
   date: string
   startHour: number
   endHour: number
@@ -320,19 +354,20 @@ export interface EquipmentBooking {
   operatorCost: Rupees
   transportCost: Rupees
   total: Rupees
-  groupBookingId: Id | null
+  createdAt: string
 }
 
 /** A stated need no current listing satisfies. */
 export interface EquipmentRequest {
   id: Id
   farmerId: Id
+  farmerName: string
   category: EquipmentCategory
   place: Place
   date: string
   hours: number
-  budgetPerHour: Rupees
   status: 'open' | 'matched'
+  createdAt: string
 }
 
 export interface DemandAlert {
@@ -344,65 +379,24 @@ export interface DemandAlert {
   toDate: string
 }
 
-/** Several Equipment Requests pooled onto one listing within a single day. */
-export interface GroupBooking {
-  id: Id
-  listingId: Id
-  date: string
-  members: { farmerId: Id; farmerName: string; hours: number; distanceKm: number }[]
-  totalHours: number
-  soloCostEach: Rupees
-  pooledCostEach: Rupees
-  savingEach: Rupees
-}
-
 // ---------------------------------------------------------------- scoring
 
 export interface MatchFactor {
   label: string
   weight: number
-  score: number // 0-1
+  score: number
   detail: string
 }
 
 export interface MatchScore {
-  score: number // 0-100
+  score: number
   factors: MatchFactor[]
 }
 
 export interface ScoredListing {
   listing: EquipmentListing
-  owner: Party
+  owner: Account
   distanceKm: Kilometres
   match: MatchScore
   estimatedTotal: Rupees
-}
-
-export interface ScoredVehicle {
-  vehicle: Vehicle
-  transporter: Party
-  distanceKm: Kilometres
-  match: MatchScore
-  cost: Rupees
-}
-
-// ---------------------------------------------------------------- plan
-
-export interface FarmPlanStep {
-  at: string
-  title: string
-  detail: string
-}
-
-export interface FarmPlan {
-  lot: HarvestLot
-  crop: Crop
-  steps: FarmPlanStep[]
-  recommendation: CandidateMandi
-  alternatives: CandidateMandi[]
-  equipment: ScoredListing | null
-  grossRevenue: Rupees
-  netRealization: Rupees
-  savingVsSolo: Rupees
-  savingVsHighestPrice: Rupees
 }

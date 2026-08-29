@@ -1,59 +1,54 @@
-import type { Field, HarvestLot, Party } from '@/types/domain'
-import { getState, mutate, respond, world } from './db'
-import { cropById } from '@/data/crops'
+import type { HarvestLot } from '@/types/domain'
+import { getWorld, id, mutate, now, respond } from './db'
 
 export interface CreateLotInput {
-  fieldId: string
+  farmerId: string
+  cropId: string
   weightKg: number
   harvestOn: string
+  pickup: HarvestLot['pickup']
 }
 
 export const farmService = {
-  async me(): Promise<Party> {
-    return respond(world.you, 80)
+  async lotsOf(farmerId: string): Promise<HarvestLot[]> {
+    return respond(
+      getWorld()
+        .lots.filter((l) => l.farmerId === farmerId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    )
   },
 
-  async myFields(): Promise<Field[]> {
-    return respond(world.fields.filter((f) => f.farmerId === world.you.id))
-  },
-
-  async myLots(): Promise<HarvestLot[]> {
-    return respond(getState().lots.filter((l) => l.farmerId === world.you.id))
-  },
-
-  async lot(id: string): Promise<HarvestLot | null> {
-    return respond(getState().lots.find((l) => l.id === id) ?? null, 80)
+  async lot(lotId: string): Promise<HarvestLot | null> {
+    return respond(getWorld().lots.find((l) => l.id === lotId) ?? null, 60)
   },
 
   async createLot(input: CreateLotInput): Promise<HarvestLot> {
-    const field = world.fields.find((f) => f.id === input.fieldId)
-    if (!field) throw new Error(`No field ${input.fieldId}`)
-    const lot: HarvestLot = {
-      id: `lot-${Date.now()}`,
-      farmerId: world.you.id,
-      fieldId: field.id,
-      cropId: field.cropId,
-      weightKg: input.weightKg,
-      harvestOn: input.harvestOn,
-      pickup: field.place,
-      status: 'planned',
-    }
-    mutate((d) => {
-      d.lots.unshift(lot)
+    if (!(input.weightKg > 0)) throw new Error('Enter a quantity')
+    if (!input.harvestOn) throw new Error('Choose a harvest date')
+
+    return mutate((draft) => {
+      const lot: HarvestLot = {
+        id: id('lot'),
+        farmerId: input.farmerId,
+        cropId: input.cropId,
+        weightKg: Math.round(input.weightKg),
+        harvestOn: input.harvestOn,
+        pickup: input.pickup,
+        status: 'planned',
+        createdAt: now(),
+      }
+      draft.lots.unshift(lot)
+      return lot
     })
-    return respond(lot, 300)
   },
 
-  async setLotStatus(id: string, status: HarvestLot['status']): Promise<void> {
-    mutate((d) => {
-      const lot = d.lots.find((l) => l.id === id)
-      if (lot) lot.status = status
+  async deleteLot(lotId: string): Promise<void> {
+    mutate((draft) => {
+      const lot = draft.lots.find((l) => l.id === lotId)
+      if (!lot || lot.status === 'booked' || lot.status === 'in-transit') return
+      draft.lots = draft.lots.filter((l) => l.id !== lotId)
+      draft.requests = draft.requests.filter((r) => r.lotId !== lotId)
     })
-    return respond(undefined, 60)
-  },
-
-  /** The crop record for a lot, resolved through the field. */
-  cropForLot(lot: HarvestLot) {
-    return cropById(lot.cropId)
+    return respond(undefined, 80)
   },
 }

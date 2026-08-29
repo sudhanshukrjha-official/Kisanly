@@ -3,18 +3,18 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
   BarChart3,
   Boxes,
-  Brain,
   LayoutDashboard,
   LogOut,
   Menu,
   Navigation,
   Sprout,
+  Store,
   Tractor,
   Truck,
   X,
 } from 'lucide-react'
 import { useSession } from '@/store/session'
-import { YOU } from '@/data/seed'
+import { useAccount } from '@/hooks/useAccount'
 import { PRICE_SOURCE } from '@/data/prices'
 import { cn, initials } from '@/lib/utils'
 import type { Role } from '@/types/domain'
@@ -27,14 +27,14 @@ interface NavItem {
 }
 
 const NAV: NavItem[] = [
-  { to: '/app', label: 'Dashboard', icon: LayoutDashboard, roles: ['farmer'] },
-  { to: '/app/plan', label: 'Farm Plan', icon: Brain, roles: ['farmer'] },
-  { to: '/app/transport', label: 'Smart Transport', icon: Truck, roles: ['farmer'] },
-  { to: '/app/equipment', label: 'Equipment Sharing', icon: Tractor, roles: ['farmer'] },
+  { to: '/app', label: 'Dashboard', icon: LayoutDashboard, roles: ['farmer', 'transporter', 'owner', 'admin'] },
   { to: '/app/lots', label: 'My Lots', icon: Sprout, roles: ['farmer'] },
-  { to: '/app/tracking', label: 'Live Tracking', icon: Navigation, roles: ['farmer', 'transporter'] },
-  { to: '/app/transporter', label: 'Jobs Board', icon: Truck, roles: ['transporter'] },
-  { to: '/app/owner', label: 'My Equipment', icon: Boxes, roles: ['owner'] },
+  { to: '/app/mandis', label: 'Compare Mandis', icon: Store, roles: ['farmer'] },
+  { to: '/app/nearby', label: 'Trucks Near Me', icon: Navigation, roles: ['farmer'] },
+  { to: '/app/equipment', label: 'Equipment', icon: Tractor, roles: ['farmer'] },
+  { to: '/app/jobs', label: 'Open Lots', icon: Truck, roles: ['transporter'] },
+  { to: '/app/trips', label: 'Trips', icon: Navigation, roles: ['farmer', 'transporter'] },
+  { to: '/app/machines', label: 'My Machines', icon: Boxes, roles: ['owner'] },
   { to: '/app/admin', label: 'Platform', icon: BarChart3, roles: ['admin'] },
 ]
 
@@ -46,15 +46,15 @@ const ROLE_LABEL: Record<Role, string> = {
 }
 
 export function AppShell() {
-  const { role, signOut } = useSession()
+  const { account } = useAccount()
+  const signOut = useSession((s) => s.signOut)
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
 
-  const items = NAV.filter((n) => (role ? n.roles.includes(role) : false))
+  const items = NAV.filter((n) => (account ? n.roles.includes(account.role) : false))
 
   return (
     <div className="min-h-dvh lg:flex">
-      {/* Mobile bar */}
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-canvas/90 px-4 py-3 backdrop-blur lg:hidden">
         <Brand />
         <button
@@ -72,7 +72,6 @@ export function AppShell() {
         </nav>
       ) : null}
 
-      {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-dvh w-[248px] shrink-0 flex-col border-r border-line bg-surface px-3 py-5 lg:flex">
         <div className="px-2">
           <Brand />
@@ -85,20 +84,20 @@ export function AppShell() {
         <div className="border-t border-line px-2 pt-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-forest text-[11px] font-semibold text-white">
-              {initials(role === 'farmer' ? YOU.name : ROLE_LABEL[role ?? 'farmer'])}
+              {account ? initials(account.name) : '—'}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-medium text-ink">
-                {role === 'farmer' ? YOU.name : ROLE_LABEL[role ?? 'farmer']}
+              <div className="truncate text-[13px] font-medium text-ink">{account?.name ?? '—'}</div>
+              <div className="text-[11.5px] text-ink-faint">
+                {account ? `${ROLE_LABEL[account.role]} · ${account.place.name}` : ''}
               </div>
-              <div className="text-[11.5px] text-ink-faint">{role ? ROLE_LABEL[role] : ''}</div>
             </div>
             <button
               onClick={() => {
                 signOut()
-                navigate('/')
+                navigate('/accounts')
               }}
-              title="Switch role"
+              title="Switch account"
               className="rounded-md p-1.5 text-ink-faint hover:bg-black/5 hover:text-ink"
             >
               <LogOut size={15} />

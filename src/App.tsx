@@ -3,79 +3,55 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { AppShell } from '@/layouts/AppShell'
 import { useSession } from '@/store/session'
 import { Landing } from '@/pages/Landing'
-import { SignIn } from '@/pages/SignIn'
+import { Accounts } from '@/pages/Accounts'
 import { Dashboard } from '@/pages/Dashboard'
-import { FarmPlanPage } from '@/pages/FarmPlan'
-import { PlanTransport } from '@/pages/PlanTransport'
 import { MyLots } from '@/pages/MyLots'
-import { Tracking } from '@/pages/Tracking'
-import { EquipmentMarketplace } from '@/pages/EquipmentMarketplace'
-import { EquipmentDetail } from '@/pages/EquipmentDetail'
-import { TransporterBoard } from '@/pages/TransporterBoard'
-import { OwnerDashboard } from '@/pages/OwnerDashboard'
-
-// Charts are only ever needed on the platform view, so they load with it.
-const AdminDashboard = lazy(() =>
-  import('@/pages/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
-)
+import { MandiCompare } from '@/pages/MandiCompare'
+import { NearbyTrucks } from '@/pages/NearbyTrucks'
+import { Trips } from '@/pages/Trips'
+import { OpenLots } from '@/pages/OpenLots'
+import { EquipmentSearch, MyMachines } from '@/pages/Equipment'
 import { Toaster } from '@/components/Toaster'
 
-function RequireSession({ children }: { children: React.ReactNode }) {
-  const signedIn = useSession((s) => s.signedIn)
-  if (!signedIn) return <Navigate to="/signin" replace />
+// Charts are only ever needed on the platform view, so they load with it.
+const Platform = lazy(() => import('@/pages/Platform').then((m) => ({ default: m.Platform })))
+
+function RequireAccount({ children }: { children: React.ReactNode }) {
+  const accountId = useSession((s) => s.accountId)
+  if (!accountId) return <Navigate to="/accounts" replace />
   return <>{children}</>
 }
 
-export function App() {
-  const role = useSession((s) => s.role)
+const loading = <div className="p-8 text-[13px] text-ink-faint">Loading…</div>
 
+export function App() {
   return (
     <>
       <Routes>
         <Route path="/" element={<Landing />} />
-        <Route path="/signin" element={<SignIn />} />
+        <Route path="/accounts" element={<Accounts />} />
         <Route
           path="/app"
           element={
-            <RequireSession>
+            <RequireAccount>
               <AppShell />
-            </RequireSession>
+            </RequireAccount>
           }
         >
-          <Route index element={<HomeForRole role={role} />} />
-          <Route path="plan" element={<FarmPlanPage />} />
-          <Route path="transport" element={<PlanTransport />} />
+          <Route index element={<Dashboard />} />
           <Route path="lots" element={<MyLots />} />
-          <Route path="tracking" element={<Tracking />} />
-          <Route path="tracking/:tripId" element={<Tracking />} />
-          <Route path="equipment" element={<EquipmentMarketplace />} />
-          <Route path="equipment/:listingId" element={<EquipmentDetail />} />
-          <Route path="transporter" element={<TransporterBoard />} />
-          <Route path="owner" element={<OwnerDashboard />} />
-          <Route
-            path="admin"
-            element={
-              <Suspense fallback={<div className="p-8 text-[13px] text-ink-faint">Loading…</div>}>
-                <AdminDashboard />
-              </Suspense>
-            }
-          />
+          <Route path="mandis" element={<MandiCompare />} />
+          <Route path="nearby" element={<NearbyTrucks />} />
+          <Route path="trips" element={<Trips />} />
+          <Route path="trips/:tripId" element={<Trips />} />
+          <Route path="jobs" element={<OpenLots />} />
+          <Route path="equipment" element={<EquipmentSearch />} />
+          <Route path="machines" element={<MyMachines />} />
+          <Route path="admin" element={<Suspense fallback={loading}>{<Platform />}</Suspense>} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <Toaster />
     </>
   )
-}
-
-function HomeForRole({ role }: { role: string | null }) {
-  if (role === 'transporter') return <TransporterBoard />
-  if (role === 'owner') return <OwnerDashboard />
-  if (role === 'admin')
-    return (
-      <Suspense fallback={<div className="p-8 text-[13px] text-ink-faint">Loading…</div>}>
-        <AdminDashboard />
-      </Suspense>
-    )
-  return <Dashboard />
 }
