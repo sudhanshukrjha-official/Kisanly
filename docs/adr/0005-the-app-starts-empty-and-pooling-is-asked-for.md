@@ -1,6 +1,8 @@
 # The app starts empty, and pooling is asked for rather than computed
 
-FarmApp ships with no farmers, no lots, no vehicles and no equipment. Anyone using it registers an account — a name, a phone number, a role and a village — and everything in the app after that was put there by somebody. The only pre-loaded data is reference data that is true whether or not anyone signs up: mandi locations, crop perishability constants, vehicle hire rates, and the Agmarknet price snapshot.
+> **Partly superseded.** The first half of this decision stands: the app still starts empty, and everything in it was put there by somebody. The pooling mechanism described below — quote, negotiate, accept, then ask to join somebody else's trip — was replaced by ADR 0006 (the platform fixes the price) and ADR 0007 (pool is priced per farmer). The text is kept unedited because it correctly records a design that was real, and the reasoning for starting empty is unchanged.
+
+Kisanly ships with no farmers, no lots, no vehicles and no equipment. Anyone using it registers an account — a name, a phone number, a role and a village — and everything in the app after that was put there by somebody. The only pre-loaded data is reference data that is true whether or not anyone signs up: mandi locations, crop perishability constants, vehicle hire rates, and the Agmarknet price snapshot.
 
 This replaces an earlier design in which the app opened with 240 generated farmers and ~190 synthetic transport requests, and an engine that pooled a lot with computed neighbours automatically. That version demonstrated well and described nothing real: the "neighbours" a farmer pooled with did not exist, so the saving shown to them was fiction dressed as arithmetic.
 

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { BarChart3, Boxes, Plus, Sprout, Truck, UserRound } from 'lucide-react'
 import { Badge, Button, Card, CardHeader, Field, Provenance, Select, TextInput } from '@/components/ui'
+import { useT } from '@/i18n'
 import { useLiveAsync } from '@/hooks/useAsync'
 import { accountService } from '@/services/accounts'
 import { useSession } from '@/store/session'
@@ -13,7 +14,7 @@ import type { Role, VehicleKind } from '@/types/domain'
 
 const ROLES: { role: Role; label: string; blurb: string; icon: typeof Sprout }[] = [
   { role: 'farmer', label: 'Farmer', blurb: 'Add lots, compare mandis, book or share transport', icon: Sprout },
-  { role: 'transporter', label: 'Transporter', blurb: 'Quote on lots and run trips', icon: Truck },
+  { role: 'transporter', label: 'Transporter', blurb: 'Declare your lanes and run trips', icon: Truck },
   { role: 'owner', label: 'Equipment owner', blurb: 'List machinery and see nearby demand', icon: Boxes },
   { role: 'admin', label: 'Administrator', blurb: 'Watch activity across the district', icon: BarChart3 },
 ]
@@ -26,6 +27,7 @@ const ROLE_LABEL: Record<Role, string> = {
 }
 
 export function Accounts() {
+  const { t } = useT()
   const navigate = useNavigate()
   const signIn = useSession((s) => s.signIn)
   const { data: accounts, reload } = useLiveAsync(() => accountService.all(), [])
@@ -68,14 +70,14 @@ export function Accounts() {
     <div className="flex min-h-dvh items-center justify-center px-5 py-12">
       <div className="w-full max-w-lg">
         <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-forest">
-            <Sprout size={16} className="text-white" />
+          <div className="flex h-7 w-7 items-center justify-center rounded-[3px] bg-forest">
+            <Sprout size={16} className="text-canvas" />
           </div>
-          <span className="text-[15px] font-semibold tracking-tight">FarmApp</span>
+          <span className="text-[15px] font-semibold tracking-tight">Kisanly</span>
         </div>
 
         <h1 className="mt-6 text-[26px] leading-tight font-semibold tracking-tight">
-          {hasAccounts ? 'Who is using the app?' : 'Create the first account'}
+          {t(hasAccounts ? 'Who is using the app?' : 'Create the first account')}
         </h1>
         <p className="mt-2 text-[14px] leading-relaxed text-ink-soft">
           {hasAccounts
@@ -95,7 +97,7 @@ export function Accounts() {
                     }}
                     className="flex w-full items-center gap-3.5 px-5 py-4 text-left transition-colors hover:bg-leaf-soft/50"
                   >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-forest text-[12px] font-semibold text-white">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-forest text-[12px] font-semibold text-canvas">
                       {initials(account.name)}
                     </span>
                     <span className="min-w-0 flex-1">
@@ -120,8 +122,8 @@ export function Accounts() {
         ) : (
           <Card className="mt-6">
             <CardHeader
-              title="New account"
-              subtitle="No password — there is no server to authenticate against"
+              title={t('New account')}
+              subtitle={t('No password — there is no server to authenticate against')}
               action={
                 hasAccounts ? (
                   <Button variant="ghost" size="sm" onClick={() => setCreating(false)}>
@@ -132,13 +134,13 @@ export function Accounts() {
             />
             <div className="space-y-4 px-5 pb-5">
               <div>
-                <span className="text-[12.5px] font-medium text-ink-soft">I am a…</span>
+                <span className="text-[12.5px] font-medium text-ink-soft">{t('I am a...')}</span>
                 <div className="mt-2 grid gap-2 sm:grid-cols-2">
                   {ROLES.map(({ role: r, label, blurb, icon: Icon }) => (
                     <button
                       key={r}
                       onClick={() => setRole(r)}
-                      className={`flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                      className={`flex items-start gap-2.5 rounded-[3px] border px-3 py-2.5 text-left transition-colors ${
                         role === r
                           ? 'border-forest bg-leaf-soft'
                           : 'border-line hover:border-ink-faint'
@@ -154,16 +156,16 @@ export function Accounts() {
                 </div>
               </div>
 
-              <Field label="Name">
+              <Field label={t('Name')}>
                 <TextInput
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Your name"
+                  placeholder={t('Your name')}
                   autoComplete="off"
                 />
               </Field>
 
-              <Field label="Phone number" hint="Used only to tell accounts apart on this device">
+              <Field label={t('Phone number')} hint={t('Used only to tell accounts apart on this device')}>
                 <TextInput
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
@@ -173,7 +175,7 @@ export function Accounts() {
                 />
               </Field>
 
-              <Field label="Village" hint="Where your lots are picked up from">
+              <Field label={t('Village')} hint={t('Where your lots are picked up from')}>
                 <Select value={villageName} onChange={(e) => setVillageName(e.target.value)}>
                   {VILLAGES.map((v) => (
                     <option key={v.name} value={v.name}>
@@ -185,8 +187,8 @@ export function Accounts() {
               </Field>
 
               {role === 'transporter' ? (
-                <div className="grid gap-4 rounded-lg bg-canvas px-4 py-4 sm:grid-cols-2">
-                  <Field label="Vehicle">
+                <div className="grid gap-4 rounded-[3px] bg-canvas px-4 py-4 sm:grid-cols-2">
+                  <Field label={t('Vehicle')}>
                     <Select
                       value={vehicleKind}
                       onChange={(e) => setVehicleKind(e.target.value as VehicleKind)}
@@ -211,7 +213,7 @@ export function Accounts() {
 
               <Button className="w-full" onClick={register} disabled={saving}>
                 <UserRound size={15} />
-                {saving ? 'Creating…' : 'Create account and continue'}
+                {saving ? t('Creating…') : t('Create account and continue')}
               </Button>
             </div>
           </Card>

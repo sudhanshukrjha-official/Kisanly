@@ -25,7 +25,7 @@ async function page(offset) {
       headers: {
         accept: 'application/json',
         // data.gov.in throttles clients that send no user agent.
-        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FarmApp-snapshot/0.1',
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Kisanly-snapshot/0.1',
       },
     })
     if (res.ok) return res.json()

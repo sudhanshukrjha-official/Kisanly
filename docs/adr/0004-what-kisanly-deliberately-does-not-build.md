@@ -1,4 +1,4 @@
-# What FarmApp deliberately does not build
+# What Kisanly deliberately does not build
 
 The originating brief specified five modules, five roles, live tracking, offline sync and a full auth provider. We build two modules deeply — Smart Transport and Equipment Sharing, the two with worked-out roadmaps — plus the unified intelligence screen that chains them. These are recorded as deliberate omissions so nobody later reads them as unfinished work.
 

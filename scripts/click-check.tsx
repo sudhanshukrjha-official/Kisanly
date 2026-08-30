@@ -60,12 +60,34 @@ const { VILLAGES } = await import('@/data/geography')
 let failures = 0
 const errors: string[] = []
 
-dom.window.addEventListener('error', (e: ErrorEvent) => errors.push(String(e.message)))
+/**
+ * Noise this harness creates rather than finds.
+ *
+ * `not wrapped in act` is React telling us about our own synchronous clicking.
+ *
+ * The `.css` import is the map library's stylesheet: Vite handles it, plain
+ * Node has no idea what a stylesheet is, so the map chunk cannot load here at
+ * all. That is a fact about this harness, not about the app - the browser check
+ * loads the same screen with no console errors and photographs the rendered
+ * map. What matters in jsdom is that the failure stays inside the map panel,
+ * and the navigation checks above are what prove it does.
+ */
+const HARNESS_NOISE = [/not wrapped in act/, /Unknown file extension "\.css"/]
+
+const isNoise = (text: string) =>
+  HARNESS_NOISE.some((p) => p.test(text)) ||
+  // React's own notice about the boundary above having caught it. Scoped to the
+  // map panel: a boundary catching anything else is a real finding.
+  (/The above error occurred in one of your React components/.test(text) && /MapPanel/.test(text))
+
+dom.window.addEventListener('error', (e: ErrorEvent) => {
+  if (!isNoise(String(e.message))) errors.push(String(e.message))
+})
 const originalError = console.error
 console.error = (...args: unknown[]) => {
   const text = args.map(String).join(' ')
   // React logs render-phase crashes here before rethrowing.
-  if (!text.includes('not wrapped in act')) errors.push(text)
+  if (!isNoise(text)) errors.push(text)
   originalError(...args)
 }
 
@@ -142,7 +164,7 @@ check('sidebar link rendered', Boolean(navLink))
 if (navLink) {
   navLink.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }))
   await settle(500)
-  check('clicking a nav link navigates', text().includes('A lot is a quantity'), text().slice(0, 50).trim())
+  check('clicking a nav link navigates', text().includes('A lot is one crop'), text().slice(0, 50).trim())
 }
 
 const addButton = [...doc.querySelectorAll('button')].find((b) =>
@@ -153,12 +175,12 @@ check('button rendered', Boolean(addButton))
 if (addButton) {
   addButton.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }))
   await settle(400)
-  check('clicking a button opens the form', text().includes('New harvest lot'))
+  check('clicking a button opens the form', text().includes('What you have, how much'))
 }
 
 // Walk the rest of the farmer's screens, since a crash on any of them would
 // look from the dashboard like the app had stopped responding.
-for (const label of ['Compare Mandis', 'Trucks Near Me', 'Equipment', 'Trips', 'Dashboard']) {
+for (const label of ['Send to Market', 'Equipment', 'Trips', 'Dashboard']) {
   const link = [...doc.querySelectorAll('a')].find((a) => (a.textContent ?? '').trim() === label)
   if (!link) {
     check(`nav link: ${label}`, false)

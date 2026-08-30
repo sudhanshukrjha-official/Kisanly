@@ -1,4 +1,5 @@
 import type { GeoPoint, Kilometres, Place, RouteLeg, RouteResult } from '@/types/domain'
+import { cachedRoadKm } from './distance-cache'
 
 const EARTH_RADIUS_KM = 6371
 
@@ -24,8 +25,17 @@ export function haversineKm(a: GeoPoint, b: GeoPoint): Kilometres {
  */
 export const ROAD_WINDING_FACTOR = 1.25
 
+/**
+ * How far apart two places are by road.
+ *
+ * A measured distance if the Google-fed cache has one for this pair, and the
+ * geometric estimate otherwise. Deliberately synchronous: every price and every
+ * mandi ranking is built on this, and threading a promise through that chain
+ * would turn a calculation into an I/O graph for a number the app can already
+ * approximate well (see src/engine/distance-cache.ts).
+ */
 export function roadDistanceKm(a: GeoPoint, b: GeoPoint): Kilometres {
-  return haversineKm(a, b) * ROAD_WINDING_FACTOR
+  return cachedRoadKm(a, b) ?? haversineKm(a, b) * ROAD_WINDING_FACTOR
 }
 
 /** Average speed on district roads with a loaded vehicle. */

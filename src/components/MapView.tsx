@@ -60,7 +60,7 @@ export default function MapView({
             tileSize: 256,
             minzoom: 7,
             maxzoom: 12,
-            attribution: '© OpenStreetMap contributors',
+            attribution: '© OpenStreetMap contributors © CARTO',
           },
         },
         layers: [
@@ -79,7 +79,7 @@ export default function MapView({
     // A missing tile is silent otherwise, and a blank grey panel looks like a
     // styling problem rather than the data problem it is.
     map.current.on('error', (e) => {
-      console.warn('[FarmApp map]', e.error?.message ?? e)
+      console.warn('[Kisanly map]', e.error?.message ?? e)
     })
 
     return () => {

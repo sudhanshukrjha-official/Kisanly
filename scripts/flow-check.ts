@@ -2,10 +2,11 @@
  * Walks the whole marketplace once, in order, and asserts what should be true
  * at each step:
  *
- *   register → add a lot → publish it → a transporter quotes → the farmer
- *   accepts → the trip appears with spare capacity → a second farmer nearby
- *   sees it → asks to join → transporter and lead farmer both approve → the
- *   bill is re-split and everyone's share falls → delivery.
+ *   register → add a lot → see both prices → publish with a transport type →
+ *   a transporter declares a lane → the request reaches them with the trip
+ *   economics attached → they accept → a second farmer joins the same vehicle
+ *   without moving the first farmer's price → the deadline arrives → the trip
+ *   departs loaded or not → delivery → the farmer records what they got.
  *
  * This is the flow the product is for, and it is the one thing a render check
  * cannot prove. `npx tsx scripts/flow-check.ts`
@@ -13,9 +14,18 @@
 import { accountService } from '@/services/accounts'
 import { farmService } from '@/services/farm'
 import { transportService } from '@/services/transport'
-import { resetWorld } from '@/services/db'
+import { advanceDays, resetWorld } from '@/services/db'
 import { VILLAGES, MANDI_BY_ID } from '@/data/geography'
-import { rupees, weight } from '@/lib/utils'
+import {
+  POOL_BREAK_EVEN_FILL,
+  POOL_PICKUP_CHARGE,
+  POOL_RATE_PER_KG_KM,
+  POOL_TARGET_MEMBERS,
+  vehicleClass,
+} from '@/data/vehicles'
+import { priceDedicated, pricePool } from '@/engine/pricing'
+import { roadDistanceKm } from '@/engine/geo'
+import { km, percent, rupees, weight } from '@/lib/utils'
 
 let failures = 0
 
@@ -28,16 +38,22 @@ function check(label: string, condition: boolean, detail = '') {
   }
 }
 
+function section(title: string) {
+  console.log(`\n── ${title}`)
+}
+
 const niphad = VILLAGES.find((v) => v.name === 'Niphad')!
-// Kasbe Sukene sits close to the Niphad to Pimpalgaon line, so the detour is
-// small enough for sharing to actually pay. A village far off the route is
-// correctly refused by the engine, which is checked further down.
+// Kasbe Sukene is close to Niphad, so it falls inside a sensible collection
+// radius. Igatpuri is deliberately far: the radius has to refuse it.
 const sukene = VILLAGES.find((v) => v.name === 'Kasbe Sukene')!
 const faraway = VILLAGES.find((v) => v.name === 'Igatpuri')!
+const PIMPALGAON = 'pimpalgaon'
 
 resetWorld()
 
 // -------------------------------------------------------------- registration
+
+section('Registration')
 
 const ramesh = await accountService.register({
   name: 'Ramesh Pawar',
@@ -53,190 +69,460 @@ const sunita = await accountService.register({
   villageName: sukene.name,
   place: sukene,
 })
-const raj = await accountService.register({
-  name: 'Raj Kumar',
+const distant = await accountService.register({
+  name: 'Kailas Bhoir',
   phone: '+91 98220 41127',
+  role: 'farmer',
+  villageName: faraway.name,
+  place: faraway,
+})
+const vikram = await accountService.register({
+  name: 'Vikram Shinde',
+  phone: '+91 98220 41128',
   role: 'transporter',
   villageName: niphad.name,
   place: niphad,
-  vehicle: { kind: 'mini-truck', registration: 'MH 15 AB 1234' },
+  vehicle: { kind: 'mini-truck', registration: 'MH15 AB 1234' },
 })
 
-check('three accounts registered', (await accountService.all()).length === 3)
-const vehicles = await accountService.vehiclesOf(raj.id)
-check('transporter has a vehicle', vehicles.length === 1, `${vehicles[0]?.label} ${weight(vehicles[0]?.capacityKg ?? 0)}`)
+const vehicles = await accountService.vehiclesOf(vikram.id)
+check('a transporter registers with a vehicle', vehicles.length === 1, vehicles[0]?.registration)
+check('nobody is verified at signup', !vikram.verified && vikram.completedTrips === 0)
 
-try {
-  await accountService.register({
-    name: 'Duplicate',
-    phone: '+91 98220 41125',
-    role: 'farmer',
-    villageName: niphad.name,
-    place: niphad,
-  })
-  check('duplicate phone rejected', false)
-} catch {
-  check('duplicate phone rejected', true)
-}
+// ------------------------------------------------------------------- pricing
 
-// ------------------------------------------------------------------ the lot
+section('Both prices, before anybody is asked')
 
-const lot = await farmService.createLot({
+const smallLot = await farmService.createLot({
   farmerId: ramesh.id,
-  cropId: 'onion',
-  weightKg: 600,
-  harvestOn: new Date().toISOString().slice(0, 10),
+  cropId: 'tomato',
+  weightKg: 300,
+  harvestOn: new Date().toISOString(),
   pickup: niphad,
 })
-check('lot created', lot.weightKg === 600, `${weight(lot.weightKg)} onion at ${lot.pickup.name}`)
 
-const ranked = await transportService.rankMandisFor(lot)
-check('mandis ranked before any quote', ranked.length > 1, `${ranked.length} candidates, best ${ranked[0]?.mandi.label}`)
-check('transport shown as an estimate', ranked[0].transportIsEstimate)
+const options = await transportService.priceOptions(smallLot.id, PIMPALGAON)
+check(
+  'a small lot is cheaper pooled',
+  options.pool < options.dedicated,
+  `${rupees(options.pool)} pooled vs ${rupees(options.dedicated)} dedicated over ${km(options.distanceKm)}`,
+)
+check(
+  'the crossover weight is reported, not hidden',
+  options.crossoverKg > smallLot.weightKg,
+  `pool stops being cheaper above ${weight(options.crossoverKg)}`,
+)
+check(
+  'the pool price is a pickup charge plus weight x distance x the published rate',
+  Math.abs(
+    options.pool - (POOL_PICKUP_CHARGE + POOL_RATE_PER_KG_KM * smallLot.weightKg * options.distanceKm),
+  ) < 0.01,
+  `${rupees(POOL_PICKUP_CHARGE)} pickup + ${rupees(options.pool - POOL_PICKUP_CHARGE)} carriage`,
+)
 
-// -------------------------------------------------------------- the request
-
-const request = await transportService.publishRequest({
-  lot,
-  destinationMandiId: 'pimpalgaon',
-  windowStart: new Date().toISOString(),
-  windowEnd: new Date(Date.now() + 4 * 3600_000).toISOString(),
+/**
+ * The reason the tariff has two parts.
+ *
+ * A single rupees-per-kg-per-km rate cannot recover a fixed turnout charge, so
+ * break-even fill used to swing with a distance the transporter did not choose:
+ * 75% of the vehicle on a 15 km run against 49% on an 80 km one. Splitting the
+ * tariff makes it the same everywhere, which is the difference between a risk a
+ * transporter can price and one they can only be unlucky with.
+ */
+const mini = vehicleClass('mini-truck')
+const breakEvenFills = [15, 20, 30, 40, 60, 80].map((d) => {
+  const routeKm = d * 1.4
+  const cost = mini.fixedCharge + mini.ratePerKm * routeKm
+  const payingWeight =
+    (cost - POOL_TARGET_MEMBERS * POOL_PICKUP_CHARGE) / (POOL_RATE_PER_KG_KM * d)
+  return payingWeight / mini.capacityKg
 })
-check('request published', (await transportService.openRequests()).length === 1)
-check('lot now seeking transport', (await farmService.lot(lot.id))!.status === 'seeking-transport')
+const spread = Math.max(...breakEvenFills) - Math.min(...breakEvenFills)
+check(
+  'break-even fill is the same at every distance',
+  spread < 0.01,
+  `${breakEvenFills.map((f) => `${(f * 100).toFixed(0)}%`).join(' / ')} from 15 to 80 km`,
+)
+check(
+  'and it is the fill the tariff was designed around',
+  Math.abs(breakEvenFills[0] - POOL_BREAK_EVEN_FILL) < 0.01,
+  `${percent(POOL_BREAK_EVEN_FILL, 0)} of the vehicle`,
+)
 
-// ------------------------------------------------------------------- quote
+// Pool is not a discount: above the crossover it costs more, and the app says so.
+const bigLot = await farmService.createLot({
+  farmerId: ramesh.id,
+  cropId: 'tomato',
+  weightKg: 850,
+  harvestOn: new Date().toISOString(),
+  pickup: niphad,
+})
+const bigOptions = await transportService.priceOptions(bigLot.id, PIMPALGAON)
+check(
+  'a lot near vehicle capacity is cheaper dedicated',
+  bigOptions.dedicated < bigOptions.pool,
+  `${rupees(bigOptions.dedicated)} dedicated vs ${rupees(bigOptions.pool)} pooled at ${weight(850)}`,
+)
+check('the cheaper option is named', bigOptions.cheaperOnPrice === 'dedicated')
 
-const reference = transportService.referencePrice(request)
-const quote = await transportService.quote({
-  requestId: request.id,
-  transporterId: raj.id,
+// ------------------------------------------------------- the wait is priced
+
+section('The wait is part of the loss')
+
+const comparison = await transportService.compareMandis(smallLot.id, { windowDays: 3 })
+const poolBest = comparison.pool[0]
+const dedicatedBest = comparison.dedicated[0]
+
+check(
+  'pooling a small lot still wins after three days of spoilage',
+  poolBest.netRealization > dedicatedBest.netRealization,
+  `${rupees(poolBest.netRealization)} vs ${rupees(dedicatedBest.netRealization)}`,
+)
+check(
+  'the pooled candidate carries the wait',
+  poolBest.waitDays === 3 && poolBest.spoilage.holdingHours === 72,
+  `${percent(poolBest.spoilage.spoilage)} spoilage including the wait`,
+)
+check(
+  'a dedicated run waits for nothing',
+  dedicatedBest.spoilage.holdingHours === 0,
+  `${percent(dedicatedBest.spoilage.spoilage)} spoilage`,
+)
+
+// The finding that reshaped docs/adr/0008: near the crossover the saving
+// collapses, and the wait then decides against pooling.
+const bigComparison = await transportService.compareMandis(bigLot.id, { windowDays: 3 })
+check(
+  'near the crossover the wait flips the answer to dedicated',
+  bigComparison.dedicated[0].netRealization > bigComparison.pool[0].netRealization,
+  `${rupees(bigComparison.dedicated[0].netRealization)} dedicated vs ${rupees(bigComparison.pool[0].netRealization)} pooled`,
+)
+
+// --------------------------------------------------------------- publishing
+
+section('Publishing')
+
+const rameshRequest = await transportService.publishRequest({
+  lotId: smallLot.id,
+  destinationMandiId: PIMPALGAON,
+  transportType: 'pool',
+  windowDays: 3,
+})
+check(
+  'the price is fixed on the request itself',
+  rameshRequest.price === options.pool,
+  rupees(rameshRequest.price),
+)
+check('the lot is now seeking transport', (await farmService.lot(smallLot.id))?.status === 'seeking-transport')
+
+const beforeLane = await transportService.matchesFor(vikram.id)
+check('no lane means no requests reach the transporter', beforeLane.length === 0)
+
+// ------------------------------------------------------------------- lanes
+
+section('Lanes')
+
+const lane = await transportService.createLane({
+  transporterId: vikram.id,
   vehicleId: vehicles[0].id,
-  price: reference + 100,
-  note: 'Can collect from 5:30am',
+  base: niphad,
+  destinationMandiId: PIMPALGAON,
+  collectionRadiusKm: 20,
 })
-check('quote sent', quote.status === 'pending', `${rupees(quote.price)} against a ${rupees(reference)} reference`)
+check(
+  'a lane is a base, a destination, a vehicle and a radius',
+  lane.base.name === niphad.name && lane.destinationMandiId === PIMPALGAON && lane.collectionRadiusKm === 20,
+)
 
-try {
-  await transportService.quote({
-    requestId: request.id,
-    transporterId: raj.id,
-    vehicleId: vehicles[0].id,
-    price: 900,
-    note: '',
-  })
-  check('duplicate quote rejected', false)
-} catch {
-  check('duplicate quote rejected', true)
-}
+const matches = await transportService.matchesFor(vikram.id)
+check('the request now reaches the transporter', matches.length === 1, matches[0]?.request.farmerName)
+check(
+  'it arrives with the trip economics attached',
+  matches[0].after.revenue === rameshRequest.price && matches[0].after.cost > 0,
+  `earns ${rupees(matches[0].after.revenue)}, costs ${rupees(matches[0].after.cost)} to run`,
+)
+check(
+  'and with how far off the base it is',
+  Math.abs(matches[0].distanceFromBaseKm - roadDistanceKm(niphad, niphad)) < 0.01,
+)
 
-// ------------------------------------------------------------------- trip
+// A farmer outside the radius is refused, not offered a bad deal.
+const farLot = await farmService.createLot({
+  farmerId: distant.id,
+  cropId: 'tomato',
+  weightKg: 250,
+  harvestOn: new Date().toISOString(),
+  pickup: faraway,
+})
+const farRequest = await transportService.publishRequest({
+  lotId: farLot.id,
+  destinationMandiId: PIMPALGAON,
+  transportType: 'pool',
+  windowDays: 3,
+})
+const withFaraway = await transportService.matchesFor(vikram.id)
+check(
+  'a pickup outside the collection radius does not reach the transporter',
+  !withFaraway.some((m) => m.request.farmerId === distant.id),
+  `${km(roadDistanceKm(niphad, faraway))} away, radius is ${lane.collectionRadiusKm} km`,
+)
 
-const trip = await transportService.acceptQuote(quote.id)
-check('trip created on acceptance', trip.members.length === 1)
-check('lead farmer pays the agreed price', trip.members[0].cost === quote.price, rupees(trip.members[0].cost))
-check('request closed', (await transportService.openRequests()).length === 0)
-check('base distance recorded', trip.baseDistanceKm > 0, `${trip.baseDistanceKm.toFixed(1)} km`)
+// ------------------------------------------------------------------ accepting
 
-// --------------------------------------------------- the second farmer sees it
+section('Accepting')
+
+const trip = await transportService.acceptRequest(lane.id, rameshRequest.id)
+check('accepting creates a loading trip', trip.status === 'loading' && trip.members.length === 1)
+check('capacity is reserved on acceptance', trip.capacityKg - trip.members[0].weightKg === 1700)
+check('the lot is booked', (await farmService.lot(smallLot.id))?.status === 'booked')
+check(
+  'the departure deadline is the farmer’s window end',
+  trip.departBy === rameshRequest.windowEnd,
+)
+
+const takenAgain = await transportService
+  .acceptRequest(lane.id, rameshRequest.id)
+  .then(() => null)
+  .catch((e: Error) => e)
+check('a request cannot be accepted twice', takenAgain instanceof Error, (takenAgain as Error)?.message)
+
+// -------------------------------------------------- a second farmer joins
+
+section('A second farmer joins the same vehicle')
 
 const sunitaLot = await farmService.createLot({
   farmerId: sunita.id,
   cropId: 'onion',
-  weightKg: 300,
-  harvestOn: new Date().toISOString().slice(0, 10),
+  weightKg: 400,
+  harvestOn: new Date().toISOString(),
   pickup: sukene,
 })
-
-const nearby = await transportService.tripsNear(sunitaLot.pickup, sunitaLot.weightKg, sunita.id)
-check('nearby farmer sees the truck', nearby.length === 1, nearby[0] && `passes ${nearby[0].nearestApproachKm.toFixed(1)} km away, ${weight(nearby[0].remainingKg)} free`)
-check(
-  'joining is cheaper than going alone',
-  nearby[0] && nearby[0].estimatedShare < nearby[0].soloCost,
-  nearby[0] && `${rupees(nearby[0].estimatedShare)} vs ${rupees(nearby[0].soloCost)} alone`,
-)
-
-const ownLot = await transportService.tripsNear(lot.pickup, lot.weightKg, ramesh.id)
-check('lead farmer is not offered their own trip', ownLot.length === 0)
-
-// -------------------------------------------------------------- joining it
-
-const join = await transportService.requestJoin({
-  tripId: trip.id,
-  lot: sunitaLot,
-  message: 'At the roadside by 6am',
+// A tighter window than Ramesh's, so accepting it must pull the departure in.
+const sunitaRequest = await transportService.publishRequest({
+  lotId: sunitaLot.id,
+  destinationMandiId: PIMPALGAON,
+  transportType: 'pool',
+  windowDays: 1,
 })
-check('join request sent', join.status === 'pending', `${sunita.name}, ${join.detourKm.toFixed(1)} km detour`)
 
-const awaitingTransporter = await transportService.joinRequestsAwaiting(raj.id)
-const awaitingLead = await transportService.joinRequestsAwaiting(ramesh.id)
-check('transporter is asked', awaitingTransporter.length === 1)
-check('lead farmer is asked', awaitingLead.length === 1)
-
-await transportService.approveJoin(join.id, 'transporter')
-let afterOne = (await transportService.trip(trip.id))!
-check('one approval is not enough', afterOne.members.length === 1)
-
-await transportService.approveJoin(join.id, 'lead')
-const joined = (await transportService.trip(trip.id))!
-check('both approvals put the lot on board', joined.members.length === 2)
-
-const leadBefore = quote.price
-const leadAfter = joined.members.find((m) => m.farmerId === ramesh.id)!.cost
-const joinerCost = joined.members.find((m) => m.farmerId === sunita.id)!.cost
-check('lead farmer now pays less', leadAfter < leadBefore, `${rupees(leadBefore)} → ${rupees(leadAfter)}`)
-check('joiner pays a share', joinerCost > 0, rupees(joinerCost))
-// The agreed price is split per kilo; the detour is not. So the joiner's bill
-// is their weight-share plus their own detour, and the two parts have to
-// reconcile exactly.
-const detourCharge = nearby[0].detourCharge
-const joinerBaseShare = joinerCost - detourCharge
+const secondMatches = await transportService.matchesFor(vikram.id)
+const sunitaMatch = secondMatches.find((m) => m.request.id === sunitaRequest.id)!
 check(
-  'the agreed price is split by weight',
-  Math.abs(leadAfter / 600 - joinerBaseShare / 300) < 0.05,
-  `${(leadAfter / 600).toFixed(2)} vs ${(joinerBaseShare / 300).toFixed(2)} per kg on the agreed price`,
+  'the transporter is warned that accepting pulls the departure forward',
+  sunitaMatch.tightensDepartureTo === sunitaRequest.windowEnd,
+  `from ${new Date(trip.departBy).toDateString()} to ${new Date(sunitaRequest.windowEnd).toDateString()}`,
 )
 check(
-  'the joiner alone pays for their detour',
-  detourCharge > 0 && Math.abs(leadAfter + joinerBaseShare - quote.price) < 2,
-  `${rupees(detourCharge)} detour on top of a ${rupees(joinerBaseShare)} share`,
+  'and shown what the marginal load does to the margin',
+  sunitaMatch.before !== null && sunitaMatch.after.revenue > sunitaMatch.before.revenue,
+  `${rupees(sunitaMatch.before!.margin)} → ${rupees(sunitaMatch.after.margin)}`,
 )
 
-// A village well off the line should be refused, not offered a bad deal.
-const farLot = await farmService.createLot({
-  farmerId: sunita.id,
+const rameshPriceBefore = trip.members[0].price
+const shared = await transportService.acceptRequest(lane.id, sunitaRequest.id)
+
+check('both lots are on one vehicle', shared.members.length === 2)
+check(
+  'the first farmer’s price did not move when the second joined',
+  shared.members.find((m) => m.farmerId === ramesh.id)!.price === rameshPriceBefore,
+  rupees(rameshPriceBefore),
+)
+check(
+  'each farmer pays their own weight over their own distance',
+  Math.abs(
+    shared.members.find((m) => m.farmerId === sunita.id)!.price -
+      pricePool(400, roadDistanceKm(sukene, MANDI_BY_ID.get(PIMPALGAON)!.place)).price,
+  ) < 0.01,
+)
+check(
+  'the deadline tightened to the earliest window',
+  shared.departBy === sunitaRequest.windowEnd,
+)
+
+const economics = (await transportService.economicsOf(shared.id))!
+check(
+  'the transporter’s margin is what the members pay less what the route costs',
+  Math.abs(economics.margin - (economics.revenue - economics.cost)) < 0.01,
+  `${rupees(economics.revenue)} − ${rupees(economics.cost)} = ${rupees(economics.margin)}`,
+)
+check(
+  'the route now collects both pickups',
+  shared.route.stops.length === 3,
+  shared.route.stops.map((s) => s.name).join(' → '),
+)
+
+// ------------------------------------------------------------- dedicated
+
+section('A dedicated hire takes the whole vehicle')
+
+const dedicatedLot = await farmService.createLot({
+  farmerId: ramesh.id,
+  cropId: 'tomato',
+  weightKg: 500,
+  harvestOn: new Date().toISOString(),
+  pickup: niphad,
+})
+const dedicatedRequest = await transportService.publishRequest({
+  lotId: dedicatedLot.id,
+  destinationMandiId: PIMPALGAON,
+  transportType: 'dedicated',
+  windowDays: 0,
+})
+check(
+  'a dedicated request is priced at the whole-vehicle hire rate',
+  Math.abs(
+    dedicatedRequest.price -
+      priceDedicated(500, roadDistanceKm(niphad, MANDI_BY_ID.get(PIMPALGAON)!.place)).price,
+  ) < 0.01,
+  rupees(dedicatedRequest.price),
+)
+const dedicatedRefused = await transportService
+  .acceptRequest(lane.id, dedicatedRequest.id)
+  .then(() => null)
+  .catch((e: Error) => e)
+check(
+  'it cannot board a vehicle already loading a pool',
+  dedicatedRefused instanceof Error,
+  (dedicatedRefused as Error)?.message,
+)
+
+// -------------------------------------------------- filling the vehicle
+
+section('Filling the vehicle')
+
+const marginBefore = (await transportService.economicsOf(shared.id))!.margin
+check(
+  'a half-empty trip does not clear its costs',
+  marginBefore < 0,
+  `${rupees(marginBefore)} at ${percent(700 / 2000, 0)} full — which is why the transporter waits`,
+)
+
+// A lot at a pickup the vehicle already visits adds revenue and no route at
+// all. A lot off the line adds distance, which is the transporter's to absorb.
+const topUpLot = await farmService.createLot({
+  farmerId: ramesh.id,
   cropId: 'onion',
-  weightKg: 300,
-  harvestOn: new Date().toISOString().slice(0, 10),
-  pickup: faraway,
+  weightKg: 1200,
+  harvestOn: new Date().toISOString(),
+  pickup: niphad,
 })
-const farOffers = await transportService.tripsNear(farLot.pickup, farLot.weightKg, sunita.id)
-check(
-  'a detour that wipes out the saving is not offered',
-  farOffers.length === 0,
-  `${faraway.name} is too far off the route`,
-)
-check('route grew to collect the second lot', joined.route.distanceKm > trip.baseDistanceKm)
-check('capacity respected', joined.members.reduce((s, m) => s + m.weightKg, 0) <= joined.capacityKg)
+const topUpRequest = await transportService.publishRequest({
+  lotId: topUpLot.id,
+  destinationMandiId: PIMPALGAON,
+  transportType: 'pool',
+  windowDays: 3,
+})
+const filled = await transportService.acceptRequest(lane.id, topUpRequest.id)
+const economicsFull = (await transportService.economicsOf(filled.id))!
 
-// -------------------------------------------------------------- delivery
-
-for (let i = 0; i < 6; i++) await transportService.advance(trip.id)
-const delivered = (await transportService.trip(trip.id))!
-check('trip reaches delivered', delivered.status === 'delivered')
 check(
-  'both lots marked delivered',
-  (await farmService.lot(lot.id))!.status === 'delivered' &&
-    (await farmService.lot(sunitaLot.id))!.status === 'delivered',
+  'a lot on a pickup already visited adds no distance',
+  Math.abs(filled.route.distanceKm - shared.route.distanceKm) < 0.01,
+  km(filled.route.distanceKm),
 )
-const rajAfter = await accountService.get(raj.id)
-check('transporter credited with the trip', rajAfter!.completedTrips === 1)
+check(
+  'and the trip clears its costs once the vehicle is nearly full',
+  economicsFull.margin > 0,
+  `${rupees(economicsFull.margin)} at ${percent(economicsFull.fillFraction, 0)} full`,
+)
+check(
+  'break-even fill is reported to the transporter',
+  economicsFull.breakEvenKg > 0 && economicsFull.breakEvenKg < economicsFull.capacityKg,
+  `clears its costs above ${weight(economicsFull.breakEvenKg)}`,
+)
+
+// ----------------------------------------------------------- withdrawing
+
+section('Withdrawing')
+
+await transportService.cancelRequest(farRequest.id)
+check(
+  'an open request nobody took can be withdrawn freely',
+  (await farmService.lot(farLot.id))?.status === 'planned',
+)
+
+const cancelEarly = await transportService
+  .cancelRequest(topUpRequest.id)
+  .then(() => true)
+  .catch(() => false)
+check(
+  'so can an accepted one, while the vehicle is still far from leaving',
+  cancelEarly,
+  'more than 12 hours before departure',
+)
+
+// Move to within the free-cancellation window of the deadline.
+advanceDays(0.6)
+
+const cancelTooLate = await transportService
+  .cancelRequest(sunitaRequest.id)
+  .then(() => null)
+  .catch((e: Error) => e)
+check(
+  'but not once the vehicle leaves within 12 hours',
+  cancelTooLate instanceof Error,
+  (cancelTooLate as Error)?.message,
+)
+
+// ----------------------------------------------------------- the deadline
+
+section('The deadline arrives')
+
+advanceDays(0.6)
+
+const afterDeadline = (await transportService.trip(shared.id))!
+check(
+  'the trip departs at its deadline, loaded or not',
+  afterDeadline.status === 'departed',
+  `${percent(
+    afterDeadline.members.reduce((s, m) => s + m.weightKg, 0) / afterDeadline.capacityKg,
+    0,
+  )} full — the shortfall is the transporter's`,
+)
+check('both lots are in transit', (await farmService.lot(smallLot.id))?.status === 'in-transit')
+
+await transportService.advance(shared.id)
+await transportService.advance(shared.id)
+
+const delivered = (await transportService.trip(shared.id))!
+check('the trip is delivered', delivered.status === 'delivered')
+check('the lots are delivered', (await farmService.lot(sunitaLot.id))?.status === 'delivered')
+
+const vikramAfter = (await accountService.get(vikram.id))!
+check(
+  'the transporter’s completed trips went up',
+  vikramAfter.completedTrips === 1,
+  'verification is earned from these, never granted',
+)
+
+// -------------------------------------------------------------- actuals
+
+section('What actually happened')
+
+await transportService.recordActuals(delivered.id, smallLot.id, { pricePerKg: 11.5, weightKg: 288 })
+const withActuals = (await transportService.trip(delivered.id))!
+const rameshMember = withActuals.members.find((m) => m.farmerId === ramesh.id)!
+check(
+  'the farmer can record what they actually got',
+  rameshMember.actualPricePerKg === 11.5 && rameshMember.actualWeightKg === 288,
+  `${rupees(11.5, { decimals: true })}/kg on ${weight(288)} of ${weight(300)} sent`,
+)
+
+const observed = await transportService.observedPoolRate()
+check(
+  'realised rates are reported separately from the published rate',
+  observed !== null && observed.samples === 2,
+  observed
+    ? `${observed.samples} samples, ${percent(Math.abs(observed.driftFromPublished), 1)} from published`
+    : 'none',
+)
+
+// ----------------------------------------------------------------- summary
 
 console.log()
-console.log(
-  `Trip to ${MANDI_BY_ID.get(joined.mandiId)?.label}: ${joined.members.length} farmers, ` +
-    `${weight(joined.members.reduce((s, m) => s + m.weightKg, 0))} on a ${weight(joined.capacityKg)} truck.`,
-)
-console.log()
-console.log(failures ? `${failures} checks failed` : 'the whole flow works')
-process.exit(failures ? 1 : 0)
+if (failures) {
+  console.log(`${failures} check${failures > 1 ? 's' : ''} failed`)
+  process.exit(1)
+} else {
+  console.log('All checks passed')
+}

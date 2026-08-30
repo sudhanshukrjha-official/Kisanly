@@ -29,7 +29,7 @@ export function Toaster() {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className="fade-up flex max-w-md items-center gap-2.5 rounded-xl border border-line bg-surface px-4 py-2.5 text-[13.5px] text-ink shadow-lg"
+          className="fade-up flex max-w-md items-center gap-2.5 rounded-[4px] border border-line bg-surface px-4 py-2.5 text-[13.5px] text-ink shadow-[0_18px_40px_-24px_rgba(23,32,28,0.35)]"
         >
           {t.tone === 'good' ? (
             <Check size={16} className="shrink-0 text-good" />

@@ -5,8 +5,25 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/**
+ * The locale every formatter here uses.
+ *
+ * Module-level rather than a hook, because these are called from plain
+ * functions and from the check scripts as well as from components - threading
+ * a locale argument through all of them to change the month name would be a
+ * poor trade. `useApplyLanguage` keeps it in step with the chosen language.
+ *
+ * Numerals stay Latin in both languages: `hi-IN` would otherwise be free to
+ * render Devanagari digits, and no rate board at an APMC is written that way.
+ */
+let formatLocale = 'en-IN'
+
+export function setFormatLocale(locale: string) {
+  formatLocale = locale.startsWith('hi') ? 'hi-IN-u-nu-latn' : 'en-IN'
+}
+
 export function rupees(n: number, opts: { decimals?: boolean } = {}): string {
-  return new Intl.NumberFormat('en-IN', {
+  return new Intl.NumberFormat(formatLocale, {
     style: 'currency',
     currency: 'INR',
     minimumFractionDigits: opts.decimals ? 2 : 0,
@@ -35,15 +52,15 @@ export function percent(fraction: number, decimals = 1): string {
 }
 
 export function day(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
+  return new Date(iso).toLocaleDateString(formatLocale, { weekday: 'short', day: 'numeric', month: 'short' })
 }
 
 export function shortDay(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+  return new Date(iso).toLocaleDateString(formatLocale, { day: 'numeric', month: 'short' })
 }
 
 export function clockTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
+  return new Date(iso).toLocaleTimeString(formatLocale, { hour: '2-digit', minute: '2-digit', hour12: true })
 }
 
 export function hourLabel(hour: number): string {

@@ -1,5 +1,9 @@
 // The vocabulary here is fixed by CONTEXT.md. If you want to rename something,
 // change the glossary first and this file second.
+//
+// CONTEXT.md also carries a Retired vocabulary section. Quote, Agreed Price,
+// Lead Farmer, Detour, Join Request and Corridor named a design this app no
+// longer has (docs/adr/0006, docs/adr/0007). They must not come back.
 
 export type Id = string
 export type Rupees = number
@@ -71,6 +75,11 @@ export interface Perishability {
 /**
  * The spine. A specific quantity of one crop, from one farmer, expected to be
  * harvested on a given date at a given pickup location.
+ *
+ * Atomic. A lot is never split across two trips: every downstream figure is a
+ * figure about a whole lot, and half a lot would make Net Realization a number
+ * about something the farmer does not own. A farmer wanting to split creates
+ * two lots.
  */
 export interface HarvestLot {
   id: Id
@@ -115,23 +124,28 @@ export interface ModalPrice {
 }
 
 /**
- * A mandi evaluated end to end for one lot: its own route and its own spoilage.
- * See docs/adr/0001 - nothing here is shared across candidates.
+ * A mandi evaluated end to end for one lot: its own route, its own wait, its
+ * own spoilage. See docs/adr/0001 - nothing here is shared across candidates.
  *
- * Before a transporter has quoted, the transport figure is an estimate from a
- * published hire rate and says so. Once a quote is accepted, the real number
- * replaces it.
+ * Evaluated under one Transport Type, because the ranking genuinely changes
+ * between them: the Pool Rate is linear in distance while a Hire Rate is mostly
+ * fixed, so pooling pulls the recommendation toward nearer mandis
+ * (docs/adr/0008).
  */
 export interface CandidateMandi {
   mandi: Mandi
   price: ModalPrice
+  transportType: TransportType
   grossRevenue: Rupees
   route: RouteResult
   transportCost: Rupees
-  transportIsEstimate: boolean
+  /** Days the lot waits before departure under this transport type. */
+  waitDays: number
   spoilage: SpoilageResult
   lossValue: Rupees
   netRealization: Rupees
+  /** True when some transporter has a Lane running to this mandi. */
+  served: boolean
   rank: number
   recommended: boolean
 }
@@ -140,7 +154,13 @@ export interface CandidateMandi {
 
 export type VehicleKind = 'tempo' | 'mini-truck' | 'truck' | 'reefer'
 
-/** A vehicle class, with the published hire rates estimates are built from. */
+/**
+ * The farmer's choice, made before a request is published. It changes the
+ * price, who else is aboard, and how long the lot waits for departure.
+ */
+export type TransportType = 'dedicated' | 'pool'
+
+/** A vehicle class, with the published hire rates dedicated prices are built from. */
 export interface VehicleClass {
   kind: VehicleKind
   label: string
@@ -163,30 +183,50 @@ export interface Vehicle {
   createdAt: string
 }
 
-/** One farmer's need to move one lot, published for transporters to quote on. */
+/**
+ * A transporter's declared service: where they start, where they run to, what
+ * they run, and how far they will go to collect.
+ *
+ * Requests reach a transporter through a lane, never through a broadcast to
+ * everybody. Without a declared destination there is no pooling at all, because
+ * pooling is exactly several farmers going to the same place.
+ */
+export interface Lane {
+  id: Id
+  transporterId: Id
+  vehicleId: Id
+  base: Place
+  destinationMandiId: Id
+  /** How far from the base this transporter will travel to collect a lot. */
+  collectionRadiusKm: Kilometres
+  active: boolean
+  createdAt: string
+}
+
+/**
+ * A farmer publishing one lot for transporters: the lot, the destination, the
+ * transport type, the pickup window, and the price the platform has already
+ * fixed. Nothing about it is negotiable (docs/adr/0006).
+ */
 export interface TransportRequest {
   id: Id
   lotId: Id
   farmerId: Id
+  farmerName: string
   cropId: Id
   weightKg: Kilograms
   pickup: Place
   destinationMandiId: Id
+  transportType: TransportType
+  /** Pickup-to-mandi road distance, the distance the price was computed on. */
+  distanceKm: Kilometres
+  /** Fixed at publication from the Hire Rate or the Pool Rate. */
+  price: Rupees
   windowStart: string
   windowEnd: string
-  status: 'open' | 'booked' | 'cancelled'
-  createdAt: string
-}
-
-/** A transporter's offer against a request. The farmer decides. */
-export interface Quote {
-  id: Id
-  requestId: Id
-  transporterId: Id
-  vehicleId: Id
-  price: Rupees
-  note: string
-  status: 'pending' | 'accepted' | 'declined'
+  status: 'open' | 'accepted' | 'cancelled'
+  /** Set when a transporter accepts. */
+  tripId?: Id
   createdAt: string
 }
 
@@ -209,35 +249,39 @@ export interface SpoilageResult {
   spoilage: number
   riskLevel: RiskLevel
   score: number
+  /** Hours between harvest and departure. Zero for a same-day dedicated run. */
+  holdingHours: number
   transitHours: number
   temperatureC: number
   factors: { label: string; contribution: number; detail: string }[]
   advice: string[]
 }
 
-/** One farmer's lot riding on a trip, with their share of the bill. */
+/**
+ * One farmer's lot riding on a trip, at the price fixed when their request was
+ * published. That price does not move because somebody else joined, or failed
+ * to (docs/adr/0007).
+ */
 export interface TripMember {
+  requestId: Id
   lotId: Id
   farmerId: Id
   farmerName: string
   cropId: Id
   weightKg: Kilograms
   pickup: Place
-  /**
-   * What this farmer pays: their weight-share of the agreed price, plus the
-   * detour they personally caused. Their share of the agreed price falls every
-   * time somebody else joins.
-   */
-  cost: Rupees
-  /** What this farmer would have paid hiring a vehicle of their own. */
-  costAlone: Rupees
-  /** Extra kilometres the truck runs solely to collect this member. */
-  detourKm: Kilometres
-  isLead: boolean
+  /** The farmer's own pickup-to-mandi distance, which is what they paid on. */
+  distanceKm: Kilometres
+  price: Rupees
+  /** The end of this member's pickup window. The earliest of these sets departBy. */
+  windowEnd: string
   joinedAt: string
+  /** Optional, recorded by the farmer after delivery. Skipping costs nothing. */
+  actualPricePerKg?: Rupees
+  actualWeightKg?: Kilograms
 }
 
-export type TripStatus = 'booked' | 'pickup' | 'in-transit' | 'delivered'
+export type TripStatus = 'loading' | 'departed' | 'in-transit' | 'delivered'
 
 export interface TripEvent {
   at: string
@@ -246,23 +290,28 @@ export interface TripEvent {
 }
 
 /**
- * A booked vehicle going from a set of pickups to one mandi. Spare capacity is
- * published: any farmer near the route can ask to put a lot on it.
+ * A vehicle committed to one lane's destination for one departure, carrying
+ * every request the transporter has accepted onto it.
+ *
+ * A dedicated hire is a trip too - created closed, one member, never admitting
+ * a second. Both are a vehicle going to a mandi with lots on it, and forking
+ * the type would fork every screen and every status transition for one boolean.
  */
 export interface Trip {
   id: Id
+  laneId: Id
   vehicleId: Id
   transporterId: Id
   mandiId: Id
+  transportType: TransportType
   capacityKg: Kilograms
-  /** The price agreed with the lead farmer, before anyone else joined. */
-  agreedPrice: Rupees
   /**
-   * The route distance that price was agreed for. Kept because the route grows
-   * as lots join, and the per-kilometre rate has to stay the one both sides
-   * shook hands on.
+   * The latest this trip may leave: the earliest window end among its members.
+   * Accepting a request with a tighter window pulls this forward, which is the
+   * real cost of a marginal request and why the transporter is shown it.
    */
-  baseDistanceKm: Kilometres
+  departBy: string
+  departedAt?: string
   route: RouteResult
   members: TripMember[]
   status: TripStatus
@@ -271,46 +320,46 @@ export interface Trip {
 }
 
 /**
- * A farmer asking to put a lot on somebody else's booked trip. Both the
- * transporter, who owns the capacity, and the lead farmer, whose trip it is,
- * have to agree.
+ * What a transporter is looking at when they decide. They cannot price around
+ * the fill risk (docs/adr/0006), so the interface owes them the arithmetic.
  */
-export interface JoinRequest {
-  id: Id
-  tripId: Id
-  lotId: Id
-  farmerId: Id
-  farmerName: string
-  weightKg: Kilograms
-  pickup: Place
-  /** Extra kilometres the truck must travel to collect this lot. */
-  detourKm: Kilometres
-  message: string
-  transporterApproved: boolean | null
-  leadFarmerApproved: boolean | null
-  status: 'pending' | 'accepted' | 'declined'
-  createdAt: string
+export interface TripEconomics {
+  /** Sum of member prices already committed. */
+  revenue: Rupees
+  /** What the vehicle costs to run the current collecting route. */
+  cost: Rupees
+  margin: Rupees
+  loadedKg: Kilograms
+  capacityKg: Kilograms
+  fillFraction: number
+  /** Fill at which this trip stops losing money on its current route. */
+  breakEvenKg: Kilograms
+  departBy: string
 }
 
-/** A trip with spare capacity whose route passes near a given place. */
-export interface NearbyTrip {
-  trip: Trip
-  vehicle: Vehicle
-  transporter: Account
-  mandi: Mandi
-  leadFarmer: string
-  remainingKg: Kilograms
-  detourKm: Kilometres
-  /** How close the existing route already comes to you. */
-  nearestApproachKm: Kilometres
-  /** What your share would be if you joined with this weight. */
-  estimatedShare: Rupees
-  /** What the same lot would cost on a vehicle of its own. */
-  soloCost: Rupees
-  /** The detour portion of that share, shown separately so it is not a surprise. */
-  detourCharge: Rupees
-  /** What the existing members would save if you joined. */
-  savingForOthers: Rupees
+/** An open request measured against one of a transporter's lanes. */
+export interface LaneMatch {
+  request: TransportRequest
+  lane: Lane
+  /** How far the pickup is from the lane's base. */
+  distanceFromBaseKm: Kilometres
+  /** Economics of the lane's current trip if this request were accepted. */
+  after: TripEconomics
+  /** Economics as they stand now. Null when no trip is loading yet. */
+  before: TripEconomics | null
+  /** Set when accepting would pull the departure date forward. */
+  tightensDepartureTo?: string
+  /**
+   * Whether this trip could clear its costs at all on this vehicle - not
+   * whether it does yet.
+   *
+   * A pooled trip that is merely empty is viable: more lots fix it, and waiting
+   * for them is the job. A dedicated hire priced for a tempo and offered to a
+   * mini truck is not: the price is fixed and it is below what the vehicle
+   * costs to run, so no amount of patience helps.
+   */
+  viable: boolean
+  unviableReason?: string
 }
 
 // ---------------------------------------------------------------- equipment

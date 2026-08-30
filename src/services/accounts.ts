@@ -8,7 +8,7 @@ export interface RegisterInput {
   role: Role
   villageName: string
   place: { lat: number; lng: number; name: string; taluka?: string; district: string }
-  /** Transporters register a vehicle at the same time; without one they cannot quote. */
+  /** Transporters register a vehicle at the same time; a lane without one is nothing. */
   vehicle?: { kind: VehicleKind; registration: string; capacityKg?: number }
 }
 

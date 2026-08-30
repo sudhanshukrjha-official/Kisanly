@@ -24,9 +24,9 @@ import { Accounts } from '@/pages/Accounts'
 import { Dashboard } from '@/pages/Dashboard'
 import { MyLots } from '@/pages/MyLots'
 import { MandiCompare } from '@/pages/MandiCompare'
-import { NearbyTrucks } from '@/pages/NearbyTrucks'
 import { Trips } from '@/pages/Trips'
-import { OpenLots } from '@/pages/OpenLots'
+import { Requests } from '@/pages/Requests'
+import { Lanes } from '@/pages/Lanes'
 import { EquipmentSearch, MyMachines } from '@/pages/Equipment'
 import { Platform } from '@/pages/Platform'
 
@@ -42,11 +42,11 @@ const SCREENS: Screen[] = [
   { name: 'Landing', component: Landing, expect: 'what you keep' },
   { name: 'Accounts', component: Accounts, expect: 'Create the first account' },
   { name: 'Dashboard', component: Dashboard, expect: 'Dashboard' },
-  { name: 'My lots', component: MyLots, expect: 'My Lots' },
-  { name: 'Compare mandis', component: MandiCompare, expect: 'Compare Mandis' },
-  { name: 'Trucks near me', component: NearbyTrucks, expect: 'Trucks Near Me' },
+  { name: 'My lots', component: MyLots, expect: 'My lots' },
+  { name: 'Send to market', component: MandiCompare, expect: 'Send to market' },
   { name: 'Trips', component: Trips, expect: 'Trips' },
-  { name: 'Open lots (transporter)', component: OpenLots, expect: 'Open Lots' },
+  { name: 'Requests (transporter)', component: Requests, expect: 'Requests' },
+  { name: 'Lanes (transporter)', component: Lanes, expect: 'My lanes' },
   { name: 'Equipment search', component: EquipmentSearch, expect: 'Equipment' },
   { name: 'My machines (owner)', component: MyMachines, expect: 'My Machines' },
   { name: 'Platform', component: Platform, expect: 'Platform' },

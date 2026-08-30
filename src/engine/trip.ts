@@ -1,26 +1,26 @@
 import type {
-  GeoPoint,
   Kilograms,
   Kilometres,
   Place,
+  RouteResult,
   Rupees,
   Trip,
+  TripEconomics,
   TripMember,
+  VehicleClass,
 } from '@/types/domain'
-import { haversineKm, optimiseRoute, roadDistanceKm, ROAD_WINDING_FACTOR } from './geo'
+import { optimiseRoute, roadDistanceKm } from './geo'
+import { POOL_PICKUP_CHARGE, POOL_RATE_PER_KG_KM } from '@/data/vehicles'
 
 /**
- * Everything about a trip once it exists: how far off its line a new pickup
- * would take it, what it costs when another lot joins, and how the bill is
- * split.
+ * A trip once it exists: what it is carrying, where it must go to collect it,
+ * what that costs the transporter, and when it has to leave.
  *
- * This replaces the old automatic pooling over a synthetic population. Pooling
- * now happens because a real farmer saw a real truck with room on it and asked
- * to join - see docs/adr/0005.
+ * There is no bill-splitting here and there never should be again. Each member
+ * pays the price fixed when their request was published, on their own weight
+ * over their own distance (docs/adr/0007). The gap between what the members pay
+ * and what the route costs is the transporter's margin, and their risk.
  */
-
-/** How far off a trip's line FarmApp will still offer it to a farmer. */
-export const JOIN_CORRIDOR_KM = 25
 
 export function loadedKg(trip: Trip): Kilograms {
   return trip.members.reduce((s, m) => s + m.weightKg, 0)
@@ -30,146 +30,94 @@ export function remainingKg(trip: Trip): Kilograms {
   return Math.max(0, trip.capacityKg - loadedKg(trip))
 }
 
-export function leadMember(trip: Trip): TripMember | undefined {
-  return trip.members.find((m) => m.isLead) ?? trip.members[0]
-}
-
-/** Perpendicular distance from a point to a segment, in kilometres. */
-function distanceToSegmentKm(p: GeoPoint, a: GeoPoint, b: GeoPoint): Kilometres {
-  // Good enough at district scale: treat lat/lng as planar after scaling lng.
-  const scale = Math.cos((p.lat * Math.PI) / 180)
-  const px = p.lng * scale
-  const py = p.lat
-  const ax = a.lng * scale
-  const ay = a.lat
-  const bx = b.lng * scale
-  const by = b.lat
-
-  const dx = bx - ax
-  const dy = by - ay
-  const lengthSq = dx * dx + dy * dy
-  const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSq))
-  const nearest = { lat: ay + t * dy, lng: (ax + t * dx) / scale }
-  return haversineKm(p, nearest)
-}
-
-/** How close a trip's existing route already comes to a place. */
-export function nearestApproachKm(trip: Trip, place: GeoPoint): Kilometres {
-  let best = Infinity
-  for (const leg of trip.route.legs) {
-    best = Math.min(best, distanceToSegmentKm(place, leg.from, leg.to))
-  }
-  return best * ROAD_WINDING_FACTOR
+export function revenue(trip: Trip): Rupees {
+  return trip.members.reduce((s, m) => s + m.price, 0)
 }
 
 /**
- * The route the trip would run if this pickup were added, and the extra
- * distance that costs. The new stop is inserted wherever it adds least.
+ * The route a vehicle runs to collect these pickups and reach the mandi.
+ *
+ * Recomputed from scratch whenever the membership changes. It is cheap, and a
+ * route stored against a stale member list is the kind of thing that quietly
+ * misprices a trip for a week.
  */
-export function withExtraPickup(
-  trip: Trip,
-  pickup: Place,
+export function collectingRoute(
+  pickups: Place[],
   destination: Place,
   fuelKmPerLitre: number,
-) {
-  const pickups = trip.members.map((m) => m.pickup)
-  const start = pickups[0] ?? pickup
-  const rest = pickups.slice(1)
+): RouteResult {
+  if (!pickups.length) {
+    return { stops: [destination], legs: [], distanceKm: 0, durationMin: 0, fuelCost: 0 }
+  }
+  const [first, ...rest] = pickups
+  return optimiseRoute(first, rest, destination, fuelKmPerLitre)
+}
 
-  const route = optimiseRoute(start, [...rest, pickup], destination, fuelKmPerLitre)
-  return { route, detourKm: Math.max(0, route.distanceKm - trip.route.distanceKm) }
+/** What the vehicle costs to run this route, at its published hire rate. */
+export function tripCost(vc: VehicleClass, route: RouteResult): Rupees {
+  if (route.distanceKm <= 0) return 0
+  return vc.fixedCharge + vc.ratePerKm * route.distanceKm
 }
 
 /**
- * Split a price across members by weight.
+ * The latest a trip may leave: the earliest window end among its members.
  *
- * Weight, not headcount: a farmer sending 200 kg should not pay the same as one
- * sending 1,200 kg on the same vehicle.
+ * Accepting a request with a tighter window pulls this forward, and the days it
+ * costs are usually a larger loss to the transporter than the capacity is a
+ * gain. That is the number the accept screen has to put in front of them.
  */
-export function splitByWeight(members: { weightKg: Kilograms }[], total: Rupees): Rupees[] {
-  const totalWeight = members.reduce((s, m) => s + m.weightKg, 0)
-  if (totalWeight === 0) return members.map(() => 0)
-  return members.map((m) => (m.weightKg / totalWeight) * total)
+export function departByFor(members: Pick<TripMember, 'windowEnd'>[]): string | undefined {
+  if (!members.length) return undefined
+  return members.map((m) => m.windowEnd).sort()[0]
 }
 
 /**
- * The rate charged for kilometres beyond the route that was quoted for.
+ * The weight this trip must carry to stop losing money on its current route.
  *
- * Deliberately the vehicle's running rate, not the agreed price divided by the
- * agreed distance. That average includes the fixed charge for turning the
- * vehicle out at all, which has already been paid once; billing a detour at the
- * average would charge for it twice.
+ * The pickup charges already collected come off the cost first: they are paid
+ * per lot rather than per kilogram, so they are not something more weight has
+ * to cover. What is left has to come from carriage, and members pay carriage on
+ * their own distances - so we use the mean distance of the lots already aboard,
+ * falling back to the route itself when the trip is empty. An approximation,
+ * and shown as one.
  */
-export function marginalRatePerKm(vehicleRatePerKm: Rupees): Rupees {
-  return vehicleRatePerKm
+export function breakEvenKg(trip: Trip, vc: VehicleClass): Kilograms {
+  const cost = tripCost(vc, trip.route)
+  if (cost <= 0) return 0
+  const pickupsCollected = trip.members.length * POOL_PICKUP_CHARGE
+  const toCoverByCarriage = Math.max(0, cost - pickupsCollected)
+  const distances = trip.members.map((m) => m.distanceKm).filter((d) => d > 0)
+  const reference = distances.length
+    ? distances.reduce((s, d) => s + d, 0) / distances.length
+    : trip.route.distanceKm
+  if (reference <= 0) return 0
+  return toCoverByCarriage / (POOL_RATE_PER_KG_KM * reference)
 }
 
-/**
- * What each member pays.
- *
- * Two parts, and keeping them apart is the whole point:
- *
- *   1. The agreed price for the route as booked, split across everyone on board
- *      by weight. This is what falls when somebody joins.
- *   2. The detour each member personally caused, at the vehicle's running rate,
- *      paid by that member alone.
- *
- * Splitting the detour across everybody would mean the farmer who booked the
- * truck pays more because somebody else asked to be collected - which is the
- * opposite of the deal being offered.
- */
-export function shareFor(
-  members: { weightKg: Kilograms; detourKm: Kilometres }[],
-  agreedPrice: Rupees,
-  vehicleRatePerKm: Rupees,
-): Rupees[] {
-  const baseShares = splitByWeight(members, agreedPrice)
-  return members.map((m, i) => baseShares[i] + m.detourKm * marginalRatePerKm(vehicleRatePerKm))
-}
-
-export interface JoinEconomics {
-  /** What the joining farmer would pay: weight-share plus their own detour. */
-  joinerShare: Rupees
-  /** What the joining farmer would pay hiring their own vehicle. */
-  joinerAlone: Rupees
-  /** The detour portion of the joiner's bill, shown separately. */
-  joinerDetourCharge: Rupees
-  /** Total the existing members save between them. */
-  savingForOthers: Rupees
-  /** True when joining actually beats going alone. */
-  worthwhile: boolean
-  perMember: { member: TripMember; before: Rupees; after: Rupees }[]
-}
-
-export function joinEconomics(
-  trip: Trip,
-  joinerWeightKg: Kilograms,
-  detourKm: Kilometres,
-  vehicleRatePerKm: Rupees,
-  joinerSoloCost: Rupees,
-): JoinEconomics {
-  const withJoiner = [
-    ...trip.members.map((m) => ({ weightKg: m.weightKg, detourKm: m.detourKm })),
-    { weightKg: joinerWeightKg, detourKm },
-  ]
-  const shares = shareFor(withJoiner, trip.agreedPrice, vehicleRatePerKm)
-  const joinerShare = shares[shares.length - 1]
-
-  const perMember = trip.members.map((member, i) => ({
-    member,
-    before: member.cost,
-    after: shares[i],
-  }))
-
+export function tripEconomics(trip: Trip, vc: VehicleClass): TripEconomics {
+  const cost = tripCost(vc, trip.route)
+  const earned = revenue(trip)
+  const loaded = loadedKg(trip)
   return {
-    joinerShare,
-    joinerAlone: joinerSoloCost,
-    joinerDetourCharge: detourKm * marginalRatePerKm(vehicleRatePerKm),
-    savingForOthers: perMember.reduce((s, p) => s + (p.before - p.after), 0),
-    worthwhile: joinerShare < joinerSoloCost,
-    perMember,
+    revenue: earned,
+    cost,
+    margin: earned - cost,
+    loadedKg: loaded,
+    capacityKg: trip.capacityKg,
+    fillFraction: trip.capacityKg > 0 ? loaded / trip.capacityKg : 0,
+    breakEvenKg: breakEvenKg(trip, vc),
+    departBy: trip.departBy,
   }
 }
 
-/** Straight-line-ish road distance helper re-exported for callers of this module. */
+/** Whether a lot fits in what is left of a trip. Capacity reserves on acceptance. */
+export function fits(trip: Trip, weightKg: Kilograms): boolean {
+  return weightKg <= remainingKg(trip)
+}
+
+/** How far a pickup sits from a lane's base, which is what the radius bounds. */
+export function distanceFromBaseKm(base: Place, pickup: Place): Kilometres {
+  return roadDistanceKm(base, pickup)
+}
+
 export { roadDistanceKm }

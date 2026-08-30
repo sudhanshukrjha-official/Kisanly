@@ -3,8 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#14532d" />
-    <title>FarmApp — One Platform. Every Farm Decision.</title>
+    <meta name="theme-color" content="#f5f3ea" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!--
+      Inter, with the system stack behind it. The app is otherwise offline-first
+      (committed map tiles, a committed price snapshot), so the font must never
+      be load-bearing: `display=swap` plus the fallback in --font-sans means a
+      machine with no network gets Segoe UI and a page that still reads well.
+    -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"
+      media="print"
+      onload="this.media='all'"
+    />
+    <title>Kisanly — What you keep, not what the board says.</title>
   </head>
   <body>
     <div id="root"></div>

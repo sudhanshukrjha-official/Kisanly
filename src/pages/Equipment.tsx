@@ -206,7 +206,7 @@ function ListingCard({
                   weight {Math.round(f.weight * 100)}%
                 </span>
               </div>
-              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-black/[0.07]">
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-ink/[0.07]">
                 <div
                   className="h-full rounded-full bg-leaf transition-[width] duration-500"
                   style={{ width: `${Math.round(f.score * 100)}%` }}
@@ -407,7 +407,7 @@ export function MyMachines() {
                       await equipmentService.removeListing(l.id)
                       reload()
                     }}
-                    className="rounded-md p-2 text-ink-faint hover:bg-black/5 hover:text-bad"
+                    className="rounded-md p-2 text-ink-faint hover:bg-ink/[0.05] hover:text-bad"
                     title="Remove listing"
                   >
                     <Trash2 size={15} />

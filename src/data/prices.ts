@@ -4,7 +4,7 @@ import type { Mandi, ModalPrice } from '@/types/domain'
 
 /**
  * The data boundary. Agmarknet publishes rupees per quintal; every farmer-facing
- * figure in FarmApp is rupees per kilogram. The conversion happens here, once,
+ * figure in Kisanly is rupees per kilogram. The conversion happens here, once,
  * and nowhere else. See CONTEXT.md under "Modal Price" and docs/adr/0003.
  */
 const QUINTAL_IN_KG = 100
@@ -59,7 +59,7 @@ export const PRICES: ModalPrice[] = data.records.flatMap((r) => {
 /**
  * A mandi can report the same commodity twice in a day (different varieties or
  * grades). We keep the highest modal price, which is what a farmer comparing
- * markets would quote.
+ * markets would go by.
  */
 const byMandiAndCommodity = new Map<string, ModalPrice>()
 for (const price of PRICES) {

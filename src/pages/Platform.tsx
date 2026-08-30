@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { priceDedicated } from '@/engine/pricing'
 import { PageHeader } from '@/layouts/AppShell'
 import { Badge, Button, Card, CardHeader, Empty, Provenance, Stat } from '@/components/ui'
 import { MapPanel, type MapMarker } from '@/components/MapPanel'
@@ -59,8 +60,20 @@ export function Platform() {
   )
 
   const sharedTrips = world.trips.filter((t) => t.members.length > 1)
+  /**
+   * What pooling was worth, measured against the only honest counterfactual:
+   * what each of those farmers would have paid for a vehicle of their own.
+   * Never negative in aggregate here, because a farmer shown both prices who
+   * still chose pool had a reason - but individual members can be above their
+   * dedicated price and that is theirs to have chosen (docs/adr/0007).
+   */
   const totalSaved = sharedTrips.reduce(
-    (sum, t) => sum + t.members.reduce((s, m) => s + Math.max(0, m.costAlone - m.cost), 0),
+    (sum, t) =>
+      sum +
+      t.members.reduce(
+        (s, m) => s + (priceDedicated(m.weightKg, m.distanceKm).price - m.price),
+        0,
+      ),
     0,
   )
 
@@ -126,7 +139,7 @@ export function Platform() {
                         </div>
                         <div className="text-[12.5px] text-ink-soft">
                           {weight(t.capacityKg - remainingKg(t))} of {weight(t.capacityKg)} used ·{' '}
-                          {rupees(t.agreedPrice)} agreed
+                          {rupees(t.members.reduce((s, m) => s + m.price, 0))} committed
                         </div>
                       </div>
                       <Badge tone={t.status === 'delivered' ? 'good' : 'neutral'}>{t.status}</Badge>

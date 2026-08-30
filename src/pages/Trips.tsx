@@ -1,355 +1,367 @@
-import { Link, useParams } from 'react-router-dom'
-import { Check, CircleDot, PartyPopper, Truck, UserCheck, UserX } from 'lucide-react'
+import { useState } from 'react'
+import { CalendarClock, CheckCircle2, MapPin, Truck, Users } from 'lucide-react'
 import { PageHeader } from '@/layouts/AppShell'
 import {
   Badge,
   Button,
   Card,
-  CardHeader,
   Divider,
   Empty,
+  Field,
   Provenance,
   Skeleton,
-  Stat,
+  TextInput,
 } from '@/components/ui'
-import { MapPanel, placeMarker } from '@/components/MapPanel'
-import { useLiveAsync } from '@/hooks/useAsync'
-import { useAccount } from '@/hooks/useAccount'
-import { transportService } from '@/services/transport'
 import { toast } from '@/components/Toaster'
+import { useT } from '@/i18n'
+import { useAccount } from '@/hooks/useAccount'
+import { useLiveAsync } from '@/hooks/useAsync'
+import { transportService } from '@/services/transport'
+import { CROP_BY_ID } from '@/data/crops'
 import { MANDI_BY_ID } from '@/data/geography'
-import { cropById } from '@/data/crops'
-import { leadMember, remainingKg } from '@/engine/trip'
-import { clockTime, duration, km, rupees, weight } from '@/lib/utils'
-import type { Account, Trip } from '@/types/domain'
+import { cn, day, km, percent, rupees, weight } from '@/lib/utils'
+import type { Trip, TripMember, TripStatus } from '@/types/domain'
+
+/**
+ * Trips, from both sides.
+ *
+ * A transporter sees the vehicle, what is on it and what it earns. A farmer
+ * sees their own lot, at the price fixed when they published it - which
+ * has not moved and will not, whoever else got on (docs/adr/0007).
+ */
+
+const STATUS_LABEL: Record<TripStatus, string> = {
+  loading: 'Loading',
+  departed: 'Collecting',
+  'in-transit': 'On the road',
+  delivered: 'Delivered',
+}
+
+const NEXT_ACTION: Record<TripStatus, string | null> = {
+  loading: 'Send it off now',
+  departed: 'All lots collected',
+  'in-transit': 'Mark delivered',
+  delivered: null,
+}
 
 export function Trips() {
-  const { tripId } = useParams()
+  const { t } = useT()
   const { account } = useAccount()
+  const isTransporter = account?.role === 'transporter'
 
-  const { data: trips, reload } = useLiveAsync(
+  const { data: trips, loading, reload } = useLiveAsync(
     () =>
       account
-        ? account.role === 'transporter'
+        ? isTransporter
           ? transportService.tripsOfTransporter(account.id)
           : transportService.tripsOfFarmer(account.id)
         : Promise.resolve([]),
-    [account?.id, account?.role],
+    [account?.id, isTransporter],
   )
-
-  const trip = tripId ? trips?.find((t) => t.id === tripId) : trips?.[trips.length - 1]
-
-  if (!account) {
-    return (
-      <>
-        <PageHeader title="Trips" />
-        <div className="px-5 sm:px-8">
-          <Card className="p-6">
-            <Skeleton className="h-4 w-48" />
-          </Card>
-        </div>
-      </>
-    )
-  }
-
-  if (!trips?.length || !trip) {
-    return (
-      <>
-        <PageHeader title="Trips" />
-        <div className="px-5 sm:px-8">
-          <Card>
-            <Empty
-              title="Nothing booked yet"
-              detail={
-                account.role === 'transporter'
-                  ? 'Quote on an open lot. When a farmer accepts your price, the trip appears here.'
-                  : 'Publish a lot and accept a quote, or join a truck that is already going your way.'
-              }
-              action={
-                <Link to={account.role === 'transporter' ? '/app/jobs' : '/app/lots'}>
-                  <Button>{account.role === 'transporter' ? 'See open lots' : 'Go to My Lots'}</Button>
-                </Link>
-              }
-            />
-          </Card>
-        </div>
-      </>
-    )
-  }
-
-  return <TripDetail trip={trip} account={account} trips={trips} onChange={reload} />
-}
-
-function TripDetail({
-  trip,
-  account,
-  trips,
-  onChange,
-}: {
-  trip: Trip
-  account: Account
-  trips: Trip[]
-  onChange: () => void
-}) {
-  const mandi = MANDI_BY_ID.get(trip.mandiId)
-  const lead = leadMember(trip)
-  const isTransporter = trip.transporterId === account.id
-  const isLead = lead?.farmerId === account.id
-  const mine = trip.members.find((m) => m.farmerId === account.id)
-  const delivered = trip.status === 'delivered'
-
-  const { data: joins, reload: reloadJoins } = useLiveAsync(
-    () => transportService.joinRequestsForTrip(trip.id),
-    [trip.id],
-  )
-  const pending = (joins ?? []).filter((j) => j.status === 'pending')
-
-  async function decide(joinId: string, approve: boolean) {
-    try {
-      const as = isTransporter ? 'transporter' : 'lead'
-      if (approve) await transportService.approveJoin(joinId, as)
-      else await transportService.declineJoin(joinId, as)
-      toast(approve ? 'Approved' : 'Declined')
-      reloadJoins()
-      onChange()
-    } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not record that', 'bad')
-    }
-  }
 
   return (
     <>
       <PageHeader
-        title={mandi ? `Trip to ${mandi.label}` : 'Trip'}
-        subtitle={`${trip.members.length} lot${trip.members.length > 1 ? 's' : ''} on board · ${weight(remainingKg(trip))} still free`}
-        action={
-          <Badge tone={delivered ? 'good' : 'warn'}>
-            {delivered ? 'Delivered' : trip.status === 'in-transit' ? 'In transit' : trip.status === 'pickup' ? 'Collecting' : 'Booked'}
-          </Badge>
+        title={t('Trips')}
+        subtitle={
+          isTransporter
+            ? t('Your vehicles, what is on them, and what each run earns.')
+            : t('Where your lots are, and what you agreed to pay.')
         }
       />
 
-      <div className="space-y-5 px-5 pb-8 sm:px-8">
-        {trips.length > 1 ? (
-          <div className="flex flex-wrap gap-2">
-            {trips.map((t) => (
-              <Link key={t.id} to={`/app/trips/${t.id}`}>
-                <Badge tone={t.id === trip.id ? 'forest' : 'neutral'}>
-                  {MANDI_BY_ID.get(t.mandiId)?.label ?? t.id} · {t.members.length} lot
-                  {t.members.length > 1 ? 's' : ''}
-                </Badge>
-              </Link>
-            ))}
-          </div>
-        ) : null}
-
-        {pending.length && (isTransporter || isLead) ? (
-          <Card className="fade-up border-earth/30 bg-earth-soft/50">
-            <CardHeader
-              title={`${pending.length} farmer${pending.length > 1 ? 's want' : ' wants'} to join this trip`}
-              subtitle={
+      <div className="space-y-4 px-5 pb-10 sm:px-8">
+        {loading && !trips ? (
+          <Skeleton className="h-40 w-full" />
+        ) : trips?.length ? (
+          trips.map((trip) =>
+            isTransporter ? (
+              <TransporterTrip key={trip.id} trip={trip} onChanged={reload} />
+            ) : (
+              <FarmerTrip key={trip.id} trip={trip} farmerId={account!.id} onChanged={reload} />
+            ),
+          )
+        ) : (
+          <Card>
+            <Empty
+              title={t('No trips yet')}
+              detail={
                 isTransporter
-                  ? 'You own the capacity, so you decide — and so does the farmer who booked it.'
-                  : 'It is your trip, so you decide — and so does the transporter.'
+                  ? 'Accept a request and the vehicle starts loading. It keeps loading until its departure deadline, then it goes.'
+                  : 'Send a lot to market and a transporter will pick it up. The trip appears here once somebody accepts.'
               }
             />
-            <ul className="divide-y divide-line">
-              {pending.map((join) => {
-                const alreadyMine = isTransporter
-                  ? join.transporterApproved !== null
-                  : join.leadFarmerApproved !== null
-                return (
-                  <li key={join.id} className="px-5 py-4">
-                    <div className="flex flex-wrap items-start justify-between gap-4">
-                      <div className="min-w-0">
-                        <div className="text-[14px] font-medium">
-                          {join.farmerName} · {weight(join.weightKg)}
-                        </div>
-                        <div className="text-[12.5px] text-ink-soft">
-                          Pickup at {join.pickup.name} · {km(join.detourKm)} extra on the route
-                        </div>
-                        {join.message ? (
-                          <p className="mt-1 text-[12.5px] text-ink-soft italic">“{join.message}”</p>
-                        ) : null}
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          <Badge tone={join.transporterApproved ? 'good' : 'neutral'}>
-                            Transporter{' '}
-                            {join.transporterApproved === null
-                              ? 'undecided'
-                              : join.transporterApproved
-                                ? 'agreed'
-                                : 'declined'}
-                          </Badge>
-                          <Badge tone={join.leadFarmerApproved ? 'good' : 'neutral'}>
-                            {lead?.farmerName ?? 'Lead farmer'}{' '}
-                            {join.leadFarmerApproved === null
-                              ? 'undecided'
-                              : join.leadFarmerApproved
-                                ? 'agreed'
-                                : 'declined'}
-                          </Badge>
-                        </div>
-                      </div>
-                      {alreadyMine ? (
-                        <Badge tone="neutral">Waiting on the other side</Badge>
-                      ) : (
-                        <div className="flex gap-2">
-                          <Button size="sm" onClick={() => decide(join.id, true)}>
-                            <UserCheck size={14} />
-                            Add them
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => decide(join.id, false)}>
-                            <UserX size={14} />
-                            No
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
           </Card>
-        ) : null}
-
-        {delivered && mine ? (
-          <Card className="overflow-hidden">
-            <div className="flex items-center gap-3 border-b border-line bg-leaf-soft px-5 py-4">
-              <PartyPopper size={18} className="text-forest" />
-              <div>
-                <div className="text-[15px] font-semibold text-forest">Delivered</div>
-                <div className="text-[12.5px] text-forest/80">
-                  {weight(mine.weightKg)} {cropById(mine.cropId).label.toLowerCase()} to {mandi?.label}
-                </div>
-              </div>
-            </div>
-            <div className="grid gap-3 p-5 sm:grid-cols-3">
-              <Stat label="You paid" value={rupees(mine.cost)} />
-              <Stat label="Alone it would have cost" value={rupees(mine.costAlone)} />
-              <Stat
-                label="Saved by sharing"
-                value={rupees(Math.max(0, mine.costAlone - mine.cost))}
-                tone="good"
-              />
-            </div>
-          </Card>
-        ) : null}
-
-        <div className="grid gap-5 lg:grid-cols-5">
-          <Card className="overflow-hidden lg:col-span-3">
-            <CardHeader
-              title="Route"
-              subtitle={`${km(trip.route.distanceKm)} · ${duration(trip.route.durationMin)}`}
-            />
-            <div className="px-5 pb-5">
-              <MapPanel
-                className="h-[300px]"
-                route={trip.route}
-                markers={[
-                  ...trip.members.map((m) => placeMarker(m.pickup, 'partner', m.farmerName)),
-                  ...(mandi ? [placeMarker(mandi.place, 'mandi', mandi.label)] : []),
-                ]}
-              />
-            </div>
-          </Card>
-
-          <Card className="lg:col-span-2">
-            <CardHeader
-              title="Who is on board"
-              subtitle={`${weight(trip.capacityKg)} vehicle · ${rupees(trip.agreedPrice)} agreed for ${km(trip.baseDistanceKm)}`}
-            />
-            <ul className="divide-y divide-line px-5">
-              {trip.members.map((m) => (
-                <li key={m.lotId} className="flex items-center justify-between py-3">
-                  <div className="min-w-0">
-                    <div className="text-[13.5px] font-medium">
-                      {m.farmerName}
-                      {m.farmerId === account.id ? (
-                        <span className="text-leaf"> · you</span>
-                      ) : null}
-                      {m.isLead ? <span className="text-ink-faint"> · booked it</span> : null}
-                    </div>
-                    <div className="text-[12px] text-ink-soft">
-                      {weight(m.weightKg)} {cropById(m.cropId).label.toLowerCase()} · {m.pickup.name}
-                    </div>
-                  </div>
-                  <div className="tnum text-right text-[13.5px] font-semibold">{rupees(m.cost)}</div>
-                </li>
-              ))}
-            </ul>
-            <div className="px-5 pb-5">
-              <Provenance>
-                The bill is split by weight across everyone on board, and extra kilometres to collect
-                a new lot are charged at the rate the original quote implies. Every time somebody
-                joins, the shares above go down.
-              </Provenance>
-            </div>
-          </Card>
-        </div>
-
-        <Card>
-          <CardHeader title="Progress" />
-          <div className="px-5 pb-5">
-            <ol className="space-y-0">
-              {trip.events.map((event, i) => (
-                <li key={event.label} className="flex gap-3 py-2">
-                  <div className="flex flex-col items-center">
-                    <span
-                      className={
-                        event.done
-                          ? 'flex h-5 w-5 items-center justify-center rounded-full bg-leaf text-white'
-                          : 'flex h-5 w-5 items-center justify-center rounded-full border border-line bg-white text-ink-faint'
-                      }
-                    >
-                      {event.done ? <Check size={12} /> : <CircleDot size={11} />}
-                    </span>
-                    {i < trip.events.length - 1 ? (
-                      <span className={event.done ? 'w-px flex-1 bg-leaf/40' : 'w-px flex-1 bg-line'} />
-                    ) : null}
-                  </div>
-                  <div className="pb-1">
-                    <div
-                      className={
-                        event.done ? 'text-[13.5px] font-medium text-ink' : 'text-[13.5px] text-ink-faint'
-                      }
-                    >
-                      {event.label}
-                    </div>
-                    {event.at ? (
-                      <div className="text-[11.5px] text-ink-faint">{clockTime(event.at)}</div>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ol>
-
-            {isTransporter ? (
-              <>
-                <Divider className="my-4" />
-                <Button
-                  className="w-full"
-                  disabled={delivered}
-                  onClick={async () => {
-                    await transportService.advance(trip.id)
-                    onChange()
-                  }}
-                >
-                  <Truck size={15} />
-                  {delivered ? 'Trip complete' : 'Move to the next step'}
-                </Button>
-                <Provenance className="mt-3">
-                  Progress is advanced by the transporter, not by a GPS feed. There is no tracking
-                  hardware behind this screen and the app does not pretend otherwise.
-                </Provenance>
-              </>
-            ) : (
-              <Provenance className="mt-4">
-                Your transporter updates this as the trip runs. There is no GPS feed behind it.
-              </Provenance>
-            )}
-          </div>
-        </Card>
+        )}
       </div>
     </>
+  )
+}
+
+function TripHeader({ trip }: { trip: Trip }) {
+  const { t } = useT()
+  const mandi = MANDI_BY_ID.get(trip.mandiId)
+  const pooled = trip.transportType === 'pool'
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          {pooled ? (
+            <Users size={15} className="shrink-0 text-ink-faint" />
+          ) : (
+            <Truck size={15} className="shrink-0 text-ink-faint" />
+          )}
+          <h3 className="text-[15px] font-semibold tracking-tight text-ink">
+            To {mandi?.label ?? trip.mandiId}
+          </h3>
+          <Badge tone={trip.status === 'delivered' ? 'good' : 'neutral'}>
+            {t(STATUS_LABEL[trip.status])}
+          </Badge>
+          <Badge tone={pooled ? 'neutral' : 'forest'}>{t(pooled ? 'Pool' : 'Dedicated')}</Badge>
+        </div>
+        <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-soft">
+          <span>
+            {trip.members.length} {trip.members.length === 1 ? 'lot' : 'lots'} ·{' '}
+            {weight(trip.members.reduce((s, m) => s + m.weightKg, 0))} of {weight(trip.capacityKg)}
+          </span>
+          {trip.route.distanceKm > 0 ? <span>{km(trip.route.distanceKm)} route</span> : null}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+function TransporterTrip({ trip, onChanged }: { trip: Trip; onChanged: () => void }) {
+  const { t } = useT()
+  const [busy, setBusy] = useState(false)
+  const { data: economics } = useLiveAsync(() => transportService.economicsOf(trip.id), [trip.id])
+
+  async function act() {
+    setBusy(true)
+    try {
+      await transportService.advance(trip.id)
+      onChanged()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not update', 'bad')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const action = NEXT_ACTION[trip.status]
+
+  return (
+    <Card>
+      <div className="p-5">
+        <TripHeader trip={trip} />
+
+        {trip.status === 'loading' ? (
+          <p className="mt-2 flex items-center gap-1.5 text-[12.5px] text-ink-soft">
+            <CalendarClock size={13} />
+            Leaves by {day(trip.departBy)} — loaded or not.
+          </p>
+        ) : null}
+
+        {economics ? (
+          <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+            <Cell label={t('Earns')} value={rupees(economics.revenue)} />
+            <Cell label={t('Costs')} value={rupees(economics.cost)} />
+            <Cell
+              label={t('Margin')}
+              value={rupees(economics.margin)}
+              tone={economics.margin >= 0 ? 'good' : 'bad'}
+            />
+          </div>
+        ) : null}
+
+        <Divider className="my-4" />
+
+        <ul className="space-y-2">
+          {trip.members.map((m) => (
+            <li key={m.requestId} className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-[13px] text-ink">
+                {m.farmerName} · {weight(m.weightKg)} {CROP_BY_ID.get(m.cropId)?.label ?? ''}
+              </span>
+              <span className="text-[12px] text-ink-faint">
+                <MapPin size={11} className="mr-1 inline" />
+                {m.pickup.name} · {km(m.distanceKm)} · <span className="tnum">{rupees(m.price)}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+
+        {action ? (
+          <Button className="mt-4" onClick={act} disabled={busy}>
+            {busy ? t('Working…') : t(action)}
+          </Button>
+        ) : null}
+
+        <Provenance className="mt-3">
+          Each farmer pays their own weight over their own distance. The gap between that and what the
+          route costs is yours, and so is the risk if it leaves half empty.
+        </Provenance>
+      </div>
+    </Card>
+  )
+}
+
+function FarmerTrip({
+  trip,
+  farmerId,
+  onChanged,
+}: {
+  trip: Trip
+  farmerId: string
+  onChanged: () => void
+}) {
+  const { t } = useT()
+  const mine = trip.members.filter((m) => m.farmerId === farmerId)
+
+  return (
+    <Card>
+      <div className="p-5">
+        <TripHeader trip={trip} />
+
+        {trip.status === 'loading' ? (
+          <p className="mt-2 flex items-center gap-1.5 text-[12.5px] text-ink-soft">
+            <CalendarClock size={13} />
+            {t('Leaves by {date}', { date: day(trip.departBy) })}
+          </p>
+        ) : null}
+
+        <Divider className="my-4" />
+
+        {mine.map((m) => (
+          <div key={m.requestId} className="space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-[13.5px] font-medium text-ink">
+                {weight(m.weightKg)} {CROP_BY_ID.get(m.cropId)?.label ?? ''} from {m.pickup.name}
+              </span>
+              <span className="tnum text-[15px] font-semibold text-ink">{rupees(m.price)}</span>
+            </div>
+            <Provenance>
+              Fixed when you published, on {weight(m.weightKg)} over {km(m.distanceKm)}. It did not change
+              when others joined, and it would not have changed if nobody had.
+            </Provenance>
+
+            {trip.status === 'delivered' ? (
+              <ActualsForm trip={trip} member={m} onSaved={onChanged} />
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+/**
+ * What the farmer actually got.
+ *
+ * Optional and skippable - but it is the only thing that can check a
+ * recommendation against reality, including the modelled crossover that decides
+ * pool against dedicated (docs/adr/0008).
+ */
+function ActualsForm({
+  trip,
+  member,
+  onSaved,
+}: {
+  trip: Trip
+  member: TripMember
+  onSaved: () => void
+}) {
+  const { t } = useT()
+  const [price, setPrice] = useState(member.actualPricePerKg?.toString() ?? '')
+  const [kg, setKg] = useState(member.actualWeightKg?.toString() ?? '')
+  const [busy, setBusy] = useState(false)
+
+  const recorded = member.actualPricePerKg !== undefined
+
+  async function save() {
+    setBusy(true)
+    try {
+      await transportService.recordActuals(trip.id, member.lotId, {
+        pricePerKg: price ? Number(price) : undefined,
+        weightKg: kg ? Number(kg) : undefined,
+      })
+      toast('Thanks — that is what checks the recommendation against reality.')
+      onSaved()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not save', 'bad')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (recorded) {
+    const gross = (member.actualPricePerKg ?? 0) * (member.actualWeightKg ?? member.weightKg)
+    const shrink = member.actualWeightKg
+      ? 1 - member.actualWeightKg / member.weightKg
+      : 0
+    return (
+      <div className="rounded-[3px] bg-good-soft px-3.5 py-3">
+        <div className="flex items-center gap-2 text-[13px] font-medium text-ink">
+          <CheckCircle2 size={15} className="text-good" />
+          Sold at {rupees(member.actualPricePerKg ?? 0, { decimals: true })}/kg
+        </div>
+        <p className="mt-1 text-[12px] text-ink-soft">
+          {rupees(gross)} gross, less {rupees(member.price)} transport.
+          {member.actualWeightKg
+            ? ` ${percent(Math.max(0, shrink))} of the lot did not make it to sale.`
+            : ''}
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="rounded-[3px] border border-line bg-mist/70 p-3.5">
+      <p className="text-[12.5px] font-medium text-ink">{t('What did you actually get? (optional)')}</p>
+      <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
+        <Field label={t('Price per kg')}>
+          <TextInput
+            type="number"
+            inputMode="decimal"
+            value={price}
+            onChange={(e) => setPrice(e.target.value)}
+          />
+        </Field>
+        <Field label={t('Weight accepted (kg)')}>
+          <TextInput
+            type="number"
+            inputMode="numeric"
+            value={kg}
+            onChange={(e) => setKg(e.target.value)}
+          />
+        </Field>
+      </div>
+      <Button className="mt-3" size="sm" variant="secondary" onClick={save} disabled={busy || !price}>
+        {busy ? t('Saving…') : t('Record it')}
+      </Button>
+    </div>
+  )
+}
+
+function Cell({
+  label,
+  value,
+  tone = 'default',
+}: {
+  label: string
+  value: string
+  tone?: 'default' | 'good' | 'bad'
+}) {
+  return (
+    <div className="rounded-[3px] bg-mist/70 px-2 py-2.5">
+      <div className="text-[11px] font-medium tracking-wide text-ink-faint uppercase">{label}</div>
+      <div
+        className={cn(
+          'tnum mt-1 text-[14px] font-semibold',
+          tone === 'good' ? 'text-good' : tone === 'bad' ? 'text-bad' : 'text-ink',
+        )}
+      >
+        {value}
+      </div>
+    </div>
   )
 }

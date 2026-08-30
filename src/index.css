@@ -1,29 +1,107 @@
 @import 'tailwindcss';
 
+/**
+ * The design system.
+ *
+ * Token names are unchanged from the previous theme on purpose: every screen
+ * already reads `text-ink`, `border-line`, `bg-forest`. Repointing the values
+ * moves the whole application at once and cannot leave an orphaned class
+ * behind, which renaming them would.
+ *
+ * The palette is cream and deep forest with one muted green accent. Green is
+ * used sparingly - it marks things, it is not the background of the product.
+ */
+
 @theme {
-  --color-canvas: #f7f6f1;
-  --color-surface: #ffffff;
-  --color-ink: #14201a;
-  --color-ink-soft: #5b6b62;
-  --color-ink-faint: #8b9a92;
-  --color-line: #e4e6df;
+  /* Surfaces */
+  --color-canvas: #f5f3ea;
+  --color-surface: #faf9f3;
+  --color-mist: #eef3e9;
+  --color-night: #071714;
 
-  --color-forest: #14532d;
-  --color-forest-deep: #0d3d20;
-  --color-leaf: #2f8a4e;
-  --color-leaf-soft: #e8f3ea;
-  --color-earth: #8a6a3c;
-  --color-earth-soft: #f4eee3;
+  /* Type */
+  --color-ink: #17201c;
+  --color-ink-soft: #69736d;
+  --color-ink-faint: #99a29b;
 
-  --color-good: #2f8a4e;
-  --color-warn: #b7791f;
-  --color-bad: #b3352e;
-  --color-good-soft: #e8f3ea;
-  --color-warn-soft: #fbf1de;
-  --color-bad-soft: #fbeae9;
+  /* A technical hairline, not a border in the usual sense. */
+  --color-line: rgba(23, 32, 28, 0.12);
+  --color-line-strong: rgba(23, 32, 28, 0.2);
+  --color-line-invert: rgba(245, 243, 234, 0.16);
 
-  --font-sans: 'Inter var', 'Inter', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
-  --radius-card: 14px;
+  /* Brand */
+  --color-forest: #0f241e;
+  --color-forest-deep: #071714;
+  --color-leaf: #55734f;
+  --color-leaf-soft: #eef3e9;
+  --color-earth: #8a7a55;
+  --color-earth-soft: #f1ede0;
+
+  /* Status. Muted to sit inside the palette rather than shout over it. */
+  --color-good: #55734f;
+  --color-warn: #96702a;
+  --color-bad: #a34a3f;
+  --color-good-soft: #eaf0e6;
+  --color-warn-soft: #f5eedf;
+  --color-bad-soft: #f5e8e5;
+
+  --font-sans: 'Inter', 'Inter var', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
+
+  /* Squared off. Rounded cards are the thing this design is not. */
+  --radius-card: 4px;
+
+  /* One editorial measure, used by every section. */
+  --measure: 1320px;
+}
+
+/**
+ * Dark mode.
+ *
+ * Tailwind v4 emits every `@theme` token as a custom property on `:root`, so a
+ * dark palette is a matter of redefining the same names under a `data-theme`
+ * attribute - no `dark:` variant on a single class anywhere in the app, and no
+ * screen that can be forgotten.
+ *
+ * Two of these need explaining.
+ *
+ * `--color-forest` is the primary button background. In light it is deep
+ * forest with cream type; in dark it becomes cream with deep type, so
+ * `bg-forest text-canvas` stays correct in both without a conditional.
+ *
+ * `--color-night` is the deep band the marketing page uses for its showcase and
+ * its closing call to action. In dark it becomes *lighter* than the canvas
+ * rather than darker, because the point of that band is to be a change of key -
+ * a near-black section on a near-black page is just a lost section.
+ */
+[data-theme='dark'] {
+  --color-canvas: #0b1512;
+  --color-surface: #121e1a;
+  --color-mist: #16241f;
+  --color-night: #16241f;
+
+  --color-ink: #e8ebe4;
+  --color-ink-soft: #9aa69e;
+  --color-ink-faint: #6b7872;
+
+  --color-line: rgba(232, 235, 228, 0.14);
+  --color-line-strong: rgba(232, 235, 228, 0.26);
+  --color-line-invert: rgba(232, 235, 228, 0.14);
+
+  --color-forest: #e8ebe4;
+  --color-forest-deep: #f4f6f0;
+  --color-leaf: #86a97d;
+  --color-leaf-soft: #1d2f24;
+  --color-earth: #b39f74;
+  --color-earth-soft: #241f17;
+
+  --color-good: #86a97d;
+  --color-warn: #c9a45c;
+  --color-bad: #d08278;
+  --color-good-soft: #1d2f24;
+  --color-warn-soft: #2c2417;
+  --color-bad-soft: #2e1e1b;
+
+  color-scheme: dark;
 }
 
 @layer base {
@@ -37,6 +115,7 @@
     font-family: var(--font-sans);
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'tnum';
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
   /* Money and weights line up in tables when the digits are tabular. */
@@ -47,9 +126,18 @@
   ::selection {
     background: var(--color-leaf-soft);
   }
+
+  :focus-visible {
+    outline: 2px solid var(--color-leaf);
+    outline-offset: 2px;
+  }
 }
 
 @layer utilities {
+  /**
+   * A card is a flat surface with a hairline. No shadow, no soft corner, no
+   * lift on hover - it is part of the page rather than floating above it.
+   */
   .card {
     background: var(--color-surface);
     border: 1px solid var(--color-line);
@@ -60,14 +148,118 @@
     border-color: var(--color-line);
   }
 
+  /* ---------------------------------------------------------- typography */
+
+  .display {
+    font-size: clamp(44px, 6.2vw, 88px);
+    line-height: 0.98;
+    letter-spacing: -0.035em;
+    font-weight: 500;
+  }
+
+  .display-sm {
+    font-size: clamp(30px, 4vw, 56px);
+    line-height: 1.02;
+    letter-spacing: -0.03em;
+    font-weight: 500;
+  }
+
+  .eyebrow {
+    font-size: 11px;
+    line-height: 1;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    font-weight: 500;
+  }
+
+  /**
+   * Devanagari has no capitals, and tracking this wide pulls its conjuncts
+   * apart into something that reads as broken rather than as emphasis. The
+   * label keeps its role - small, quiet, above a figure - by size alone.
+   */
+  :root[lang='hi'] .eyebrow,
+  :root[lang='hi'] .ordinal {
+    text-transform: none;
+    letter-spacing: 0.02em;
+    font-size: 11.5px;
+    line-height: 1.35;
+  }
+
+  .lede {
+    font-size: clamp(16px, 1.35vw, 19px);
+    line-height: 1.65;
+  }
+
+  /* Section numbers: 01, 02, 03. Small, monospaced-feeling, quiet. */
+  .ordinal {
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    font-weight: 500;
+  }
+
+  /* --------------------------------------------------------------- grid */
+
+  .measure {
+    max-width: var(--measure);
+    margin-inline: auto;
+    padding-inline: 20px;
+  }
+
+  @media (min-width: 768px) {
+    .measure {
+      padding-inline: 40px;
+    }
+  }
+
+  @media (min-width: 1280px) {
+    .measure {
+      padding-inline: 56px;
+    }
+  }
+
+  /**
+   * The faint vertical rules that run behind the editorial sections. Purely
+   * decorative, so it is hidden from assistive technology by being a
+   * background rather than an element.
+   */
+  .grid-rules {
+    background-image: linear-gradient(
+      to right,
+      var(--color-line) 0 1px,
+      transparent 1px 100%
+    );
+    background-size: 25% 100%;
+  }
+
+  /* ---------------------------------------------------------- animation */
+
+  /**
+   * Scroll reveals. The element is laid out at full size from the start and
+   * only its opacity and offset change, so nothing reflows as it appears and
+   * the page never jumps under a reader.
+   */
+  .reveal {
+    opacity: 0;
+    transform: translateY(24px);
+    transition:
+      opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .reveal.is-visible {
+    opacity: 1;
+    transform: none;
+  }
+
   .fade-up {
-    animation: fade-up 0.28s ease-out both;
+    animation: fade-up 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   @keyframes fade-up {
     from {
       opacity: 0;
-      transform: translateY(6px);
+      transform: translateY(8px);
     }
     to {
       opacity: 1;
@@ -76,9 +268,21 @@
   }
 
   .shimmer {
-    background: linear-gradient(90deg, #eceee8 25%, #f4f5f1 37%, #eceee8 63%);
+    background: linear-gradient(90deg, #eae7dc 25%, #f2f0e7 37%, #eae7dc 63%);
     background-size: 400% 100%;
     animation: shimmer 1.4s ease infinite;
+  }
+
+  [data-theme='dark'] .shimmer {
+    background: linear-gradient(90deg, #16241f 25%, #1e2f28 37%, #16241f 63%);
+    background-size: 400% 100%;
+  }
+
+  /* The basemap tiles are committed images and cannot be re-rendered for a
+     dark palette, so they are damped instead - enough to stop a bright card
+     glaring out of a dark page, not so much that roads stop reading. */
+  [data-theme='dark'] .maplibregl-map {
+    filter: brightness(0.78) saturate(0.85) contrast(1.04);
   }
 
   @keyframes shimmer {
@@ -89,9 +293,41 @@
       background-position: 0 50%;
     }
   }
+
+  /**
+   * Somebody who has asked their system to stop moving things gets a page that
+   * does not move. Content still appears - it simply arrives already in place,
+   * which is the point of the preference rather than a degraded version of it.
+   */
+  @media (prefers-reduced-motion: reduce) {
+    .reveal,
+    .reveal.is-visible {
+      opacity: 1;
+      transform: none;
+      transition: none;
+    }
+
+    .fade-up,
+    .shimmer {
+      animation: none;
+    }
+
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }
 
 /* The map draws its own controls; keep them in the app's visual language. */
 .maplibregl-ctrl-attrib {
   font-size: 10px;
+}
+
+.maplibregl-ctrl-group {
+  border-radius: 2px !important;
+  box-shadow: none !important;
+  border: 1px solid var(--color-line) !important;
 }
